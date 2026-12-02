@@ -1136,14 +1136,13 @@ func TestRun_AlreadyUpToDateRecordsDisplayVersion(t *testing.T) {
 	})
 	restoreClient := rewriteDefaultHTTPClient(t, server)
 
-	// Pre-fetch SharedData exactly as update-all does, then take the server
-	// offline: the up-to-date path below must make no further network calls.
+	// Pre-fetch SharedData exactly as update-all does.
 	shared, err := FetchSharedData(context.Background(), "daily")
 	if err != nil {
 		t.Fatalf("FetchSharedData failed: %v", err)
 	}
-	restoreClient()
-	server.Close()
+	defer restoreClient()
+	defer server.Close()
 
 	// Force is intentionally NOT set: it skips the early-return branch under
 	// test entirely (it forces a real update path instead).
@@ -1218,11 +1217,17 @@ func rewriteDefaultHTTPClient(t *testing.T, server *httptest.Server) func() {
 }
 
 type updaterRewriteHostTransport struct {
-	host string
-	rt   http.RoundTripper
+	host              string
+	rt                http.RoundTripper
+	allowGuideRelease bool
 }
 
 func (t *updaterRewriteHostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == "/repos/GTNewHorizons/GTNH-Guide-Pack/releases/latest" && !t.allowGuideRelease {
+		response := httptest.NewRecorder()
+		response.WriteHeader(http.StatusNotFound)
+		return response.Result(), nil
+	}
 	cloned := req.Clone(req.Context())
 	cloned.URL.Scheme = "http"
 	cloned.URL.Host = t.host
@@ -1232,7 +1237,7 @@ func (t *updaterRewriteHostTransport) RoundTrip(req *http.Request) (*http.Respon
 // rewriteAllHTTPClients points the default client AND the github/maven
 // package-level clients at the test server, so FetchLatestRelease and Maven
 // metadata lookups (which capture their own client at init) are also rewritten.
-func rewriteAllHTTPClients(t *testing.T, server *httptest.Server) func() {
+func rewriteAllHTTPClients(t *testing.T, server *httptest.Server, allowGuideRelease ...bool) func() {
 	t.Helper()
 	parsed, err := url.Parse(server.URL)
 	if err != nil {
@@ -1241,8 +1246,9 @@ func rewriteAllHTTPClients(t *testing.T, server *httptest.Server) func() {
 
 	client := &http.Client{
 		Transport: &updaterRewriteHostTransport{
-			host: parsed.Host,
-			rt:   server.Client().Transport,
+			host:              parsed.Host,
+			rt:                server.Client().Transport,
+			allowGuideRelease: len(allowGuideRelease) > 0 && allowGuideRelease[0],
 		},
 	}
 
@@ -1659,12 +1665,20 @@ func gitOutput(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
-// TestRun_StampsVersionAfterConfigSnapshot pins the ordering invariant: version
-// stamping must run after snapshotAndUpdateConfigsIfNeeded's Snapshot step,
-// because a git merge there would otherwise restore the pack's un-stamped
-// default and wipe an earlier stamp. The config version is left UNCHANGED
-// versus the manifest so only Snapshot runs (no ApplyUpdate, no network),
-// keeping the whole run offline.
+func TestConfigUpdateWithoutGitAllowsVersionStamp(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	state := &config.LocalState{ConfigVersion: "2.9.0"}
+	result := &UpdateResult{}
+	if err := snapshotAndUpdateConfigsIfNeeded(t.Context(), state, t.TempDir(), result, func(err error) error {
+		return err
+	}, "2.10.0"); err != nil {
+		t.Fatal(err)
+	}
+	if result.ConfigSkipped {
+		t.Fatal("missing git should not block version stamping")
+	}
+}
+
 func TestRunRecoversConfigMergeWhenAlreadyUpToDate(t *testing.T) {
 	if !gitconfigs.IsGitAvailable() {
 		t.Skip("git not available")
@@ -1710,6 +1724,12 @@ func TestRunRecoversConfigMergeWhenAlreadyUpToDate(t *testing.T) {
 	}
 }
 
+// TestRun_StampsVersionAfterConfigSnapshot pins the ordering invariant: version
+// stamping must run after snapshotAndUpdateConfigsIfNeeded's Snapshot step,
+// because a git merge there would otherwise restore the pack's un-stamped
+// default and wipe an earlier stamp. The config version is left UNCHANGED
+// versus the manifest so only Snapshot runs (no ApplyUpdate, no network),
+// keeping the whole run offline.
 func TestRun_StampsVersionAfterConfigSnapshot(t *testing.T) {
 	if !gitconfigs.IsGitAvailable() {
 		t.Skip("git not available")
