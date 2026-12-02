@@ -1665,12 +1665,6 @@ func gitOutput(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
-// TestRun_StampsVersionAfterConfigSnapshot pins the ordering invariant: version
-// stamping must run after snapshotAndUpdateConfigsIfNeeded's Snapshot step,
-// because a git merge there would otherwise restore the pack's un-stamped
-// default and wipe an earlier stamp. The config version is left UNCHANGED
-// versus the manifest so only Snapshot runs (no ApplyUpdate, no network),
-// keeping the whole run offline.
 func TestConfigUpdateWithoutGitAllowsVersionStamp(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	state := &config.LocalState{ConfigVersion: "2.9.0"}
@@ -1730,6 +1724,12 @@ func TestRunRecoversConfigMergeWhenAlreadyUpToDate(t *testing.T) {
 	}
 }
 
+// TestRun_StampsVersionAfterConfigSnapshot pins the ordering invariant: version
+// stamping must run after snapshotAndUpdateConfigsIfNeeded's Snapshot step,
+// because a git merge there would otherwise restore the pack's un-stamped
+// default and wipe an earlier stamp. The config version is left UNCHANGED
+// versus the manifest so only Snapshot runs (no ApplyUpdate, no network),
+// keeping the whole run offline.
 func TestRun_StampsVersionAfterConfigSnapshot(t *testing.T) {
 	if !gitconfigs.IsGitAvailable() {
 		t.Skip("git not available")

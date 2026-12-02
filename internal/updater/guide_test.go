@@ -33,6 +33,7 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 		missingAsset          bool
 		badDigest             bool
 		configVersion         string
+		manifestVersion       string
 		metadata              string
 		knownDigest           bool
 		wantWarning           bool
@@ -46,8 +47,10 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 		{name: "restore after deletion", body: guide, requests: 2, want: guide, deleteAfterFirstRun: true},
 		{name: "changed latest on same pack", body: guide, requests: 2, want: guide, changeRelease: true},
 		{name: "experimental", mode: manifest.ModeExperimental, body: guide, requests: 1, want: guide},
-		{name: "incompatible experimental", mode: manifest.ModeExperimental, configVersion: "2.9.0-nightly-2026-06-14", old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
+		{name: "incompatible experimental", mode: manifest.ModeExperimental, configVersion: "2.9.0-nightly-2026-06-14", old: []byte("old guide"), want: []byte("old guide")},
+		{name: "pack line changes without config repo", configVersion: "2.9.0", manifestVersion: tag, body: guide, requests: 1, want: guide},
 		{name: "missing compatibility", metadata: "{}", old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
+		{name: "invalid compatibility", metadata: `{"pack_game_version":"invalid"}`, old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
 		{name: "matching local digest without state", old: guide, want: guide, knownDigest: true},
 		{name: "latest", mode: manifest.ModeExperimental, latest: true, body: guide, requests: 1, want: guide},
 		{name: "force", force: true, body: guide, requests: 2, want: guide},
@@ -147,6 +150,9 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 				}
 			}
 			manifestTag := configVersion
+			if tc.manifestVersion != "" {
+				manifestTag = tc.manifestVersion
+			}
 			if tc.latest {
 				manifestTag = "2.10.0-nightly-2026-11-23"
 			}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,11 +23,17 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
 )
 
-func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, state *config.LocalState) error {
+var errIncompatibleGuide = errors.New("incompatible guide")
+
+func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, state *config.LocalState, configVersion string) error {
 	if !strings.EqualFold(state.Side, "client") {
 		return nil
 	}
-	tag, asset, err := latestGuideAsset(ctx, opts.GithubToken, state.ConfigVersion)
+	tag, asset, err := latestGuideAsset(ctx, opts.GithubToken, configVersion)
+	if errors.Is(err, errIncompatibleGuide) {
+		logging.Infof("  DefaultGuide.zip (%s): skipped, %v\n", tag, err)
+		return nil
+	}
 	if err != nil {
 		err = fmt.Errorf("DefaultGuide.zip (%s): update failed: %w", tag, err)
 		logging.Infof("  Warning: %v\n", err)
@@ -130,6 +137,7 @@ func latestGuideAsset(ctx context.Context, token, configVersion string) (string,
 }
 
 var configGameVersionPattern = regexp.MustCompile(`^([0-9]+\.[0-9]+)\.([0-9]+)(?:$|[-+])`)
+var guideGameVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.(?:[0-9]+|x)$`)
 
 func checkGuideCompatibility(ctx context.Context, metadataURL, configVersion string) error {
 	if metadataURL == "" {
@@ -155,8 +163,14 @@ func checkGuideCompatibility(ctx context.Context, metadataURL, configVersion str
 	}
 	version := configGameVersionPattern.FindStringSubmatch(configVersion)
 	target := strings.ToLower(strings.TrimSpace(metadata.GameVersion))
-	if version == nil || (target != version[1]+".x" && target != version[1]+"."+version[2]) {
-		return fmt.Errorf("guide targets GTNH %q, config version is %s", metadata.GameVersion, configVersion)
+	if !guideGameVersionPattern.MatchString(target) {
+		return fmt.Errorf("invalid guide pack_game_version %q", metadata.GameVersion)
+	}
+	if version == nil {
+		return fmt.Errorf("cannot determine GTNH version from config tag %q", configVersion)
+	}
+	if target != version[1]+".x" && target != version[1]+"."+version[2] {
+		return fmt.Errorf("%w: guide targets GTNH %s, selected config is %s", errIncompatibleGuide, metadata.GameVersion, configVersion)
 	}
 	return nil
 }
