@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,6 +32,9 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 		changeRelease         bool
 		missingAsset          bool
 		badDigest             bool
+		configVersion         string
+		metadata              string
+		knownDigest           bool
 		wantWarning           bool
 		old                   []byte
 		body                  []byte
@@ -41,6 +46,9 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 		{name: "restore after deletion", body: guide, requests: 2, want: guide, deleteAfterFirstRun: true},
 		{name: "changed latest on same pack", body: guide, requests: 2, want: guide, changeRelease: true},
 		{name: "experimental", mode: manifest.ModeExperimental, body: guide, requests: 1, want: guide},
+		{name: "incompatible experimental", mode: manifest.ModeExperimental, configVersion: "2.9.0-nightly-2026-06-14", old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
+		{name: "missing compatibility", metadata: "{}", old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
+		{name: "matching local digest without state", old: guide, want: guide, knownDigest: true},
 		{name: "latest", mode: manifest.ModeExperimental, latest: true, body: guide, requests: 1, want: guide},
 		{name: "force", force: true, body: guide, requests: 2, want: guide},
 		{name: "server", side: "server"},
@@ -70,9 +78,23 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 						if tc.badDigest {
 							entry["digest"] = "sha256:" + strings.Repeat("0", 64)
 						}
+						if tc.knownDigest {
+							entry["digest"] = fmt.Sprintf("sha256:%x", sha256.Sum256(guide))
+						}
 						releaseAssets = append(releaseAssets, entry)
+						releaseAssets = append(releaseAssets, map[string]string{
+							"name": "gtnh-pack-update.json", "browser_download_url": "https://github.com" + assetPath + version + "/gtnh-pack-update.json",
+						})
 					}
 					writeJSON(t, w, map[string]any{"tag_name": version, "assets": releaseAssets})
+					return
+				}
+				if strings.HasPrefix(r.URL.Path, assetPath) && strings.HasSuffix(r.URL.Path, "/gtnh-pack-update.json") {
+					metadata := tc.metadata
+					if metadata == "" {
+						metadata = `{"pack_game_version":"2.10.X"}`
+					}
+					_, _ = w.Write([]byte(metadata))
 					return
 				}
 				if r.URL.Path == assetPath+"0.1.26.2/GTNH-Guide-Pack-0.1.26.2.zip" && tc.changeRelease {
@@ -107,7 +129,11 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 			if mode == "" {
 				mode = manifest.ModeDaily
 			}
-			state := config.LocalState{Side: side, Mode: mode, ConfigVersion: tag}
+			configVersion := tc.configVersion
+			if configVersion == "" {
+				configVersion = tag
+			}
+			state := config.LocalState{Side: side, Mode: mode, ConfigVersion: configVersion}
 			if err := state.Save(instance); err != nil {
 				t.Fatal(err)
 			}
@@ -120,7 +146,7 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			manifestTag := tag
+			manifestTag := configVersion
 			if tc.latest {
 				manifestTag = "2.10.0-nightly-2026-11-23"
 			}

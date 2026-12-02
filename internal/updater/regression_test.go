@@ -1671,6 +1671,20 @@ func gitOutput(t *testing.T, dir string, args ...string) string {
 // default and wipe an earlier stamp. The config version is left UNCHANGED
 // versus the manifest so only Snapshot runs (no ApplyUpdate, no network),
 // keeping the whole run offline.
+func TestConfigUpdateWithoutGitAllowsVersionStamp(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	state := &config.LocalState{ConfigVersion: "2.9.0"}
+	result := &UpdateResult{}
+	if err := snapshotAndUpdateConfigsIfNeeded(t.Context(), state, t.TempDir(), result, func(err error) error {
+		return err
+	}, "2.10.0"); err != nil {
+		t.Fatal(err)
+	}
+	if result.ConfigSkipped {
+		t.Fatal("missing git should not block version stamping")
+	}
+}
+
 func TestRunRecoversConfigMergeWhenAlreadyUpToDate(t *testing.T) {
 	if !gitconfigs.IsGitAvailable() {
 		t.Skip("git not available")

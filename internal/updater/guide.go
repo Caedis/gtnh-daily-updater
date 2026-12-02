@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -25,9 +26,7 @@ func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, stat
 	if !strings.EqualFold(state.Side, "client") {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	tag, asset, err := latestGuideAsset(ctx, opts.GithubToken)
+	tag, asset, err := latestGuideAsset(ctx, opts.GithubToken, state.ConfigVersion)
 	if err != nil {
 		err = fmt.Errorf("DefaultGuide.zip (%s): update failed: %w", tag, err)
 		logging.Infof("  Warning: %v\n", err)
@@ -36,13 +35,16 @@ func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, stat
 	expectedHash := strings.TrimPrefix(asset.Digest, "sha256:")
 
 	dest := filepath.Join(gameDir, filepath.FromSlash(gitconfigs.DefaultGuidePath))
-	if !opts.Force && state.DefaultGuideRelease == tag &&
-		(expectedHash == "" || strings.EqualFold(expectedHash, state.DefaultGuideSHA256)) {
+	installedHash := expectedHash
+	if installedHash == "" && state.DefaultGuideRelease == tag {
+		installedHash = state.DefaultGuideSHA256
+	}
+	if !opts.Force && installedHash != "" {
 		if file, err := os.Open(dest); err == nil {
 			hash := sha256.New()
 			_, err := io.Copy(hash, file)
 			file.Close()
-			if err == nil && fmt.Sprintf("%x", hash.Sum(nil)) == state.DefaultGuideSHA256 {
+			if err == nil && strings.EqualFold(fmt.Sprintf("%x", hash.Sum(nil)), installedHash) {
 				return nil
 			}
 		}
@@ -77,7 +79,9 @@ func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, stat
 	return nil
 }
 
-func latestGuideAsset(ctx context.Context, token string) (string, github.ReleaseAsset, error) {
+func latestGuideAsset(ctx context.Context, token, configVersion string) (string, github.ReleaseAsset, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	const endpoint = "https://api.github.com/repos/GTNewHorizons/GTNH-Guide-Pack/releases/latest"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -102,7 +106,12 @@ func latestGuideAsset(ctx context.Context, token string) (string, github.Release
 		return "latest", github.ReleaseAsset{}, fmt.Errorf("GTNH-Guide-Pack release has no tag")
 	}
 	var guide github.ReleaseAsset
+	var metadataURL string
 	for _, asset := range release.Assets {
+		if asset.Name == "gtnh-pack-update.json" {
+			metadataURL = asset.BrowserDownloadURL
+			continue
+		}
 		if !strings.HasPrefix(asset.Name, "GTNH-Guide-Pack-") || !strings.HasSuffix(asset.Name, ".zip") || asset.BrowserDownloadURL == "" {
 			continue
 		}
@@ -114,7 +123,42 @@ func latestGuideAsset(ctx context.Context, token string) (string, github.Release
 	if guide.BrowserDownloadURL == "" {
 		return release.TagName, github.ReleaseAsset{}, fmt.Errorf("GTNH-Guide-Pack release has no guide ZIP")
 	}
+	if err := checkGuideCompatibility(ctx, metadataURL, configVersion); err != nil {
+		return release.TagName, github.ReleaseAsset{}, err
+	}
 	return release.TagName, guide, nil
+}
+
+var configGameVersionPattern = regexp.MustCompile(`^([0-9]+\.[0-9]+)\.([0-9]+)(?:$|[-+])`)
+
+func checkGuideCompatibility(ctx context.Context, metadataURL, configVersion string) error {
+	if metadataURL == "" {
+		return fmt.Errorf("GTNH-Guide-Pack release has no gtnh-pack-update.json")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("fetching guide compatibility: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("fetching guide compatibility: HTTP %d", resp.StatusCode)
+	}
+	var metadata struct {
+		GameVersion string `json:"pack_game_version"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&metadata); err != nil {
+		return fmt.Errorf("reading guide compatibility: %w", err)
+	}
+	version := configGameVersionPattern.FindStringSubmatch(configVersion)
+	target := strings.ToLower(strings.TrimSpace(metadata.GameVersion))
+	if version == nil || (target != version[1]+".x" && target != version[1]+"."+version[2]) {
+		return fmt.Errorf("guide targets GTNH %q, config version is %s", metadata.GameVersion, configVersion)
+	}
+	return nil
 }
 
 func fetchDefaultGuide(ctx context.Context, assetURL string) ([]byte, error) {
