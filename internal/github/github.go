@@ -138,9 +138,18 @@ func FetchLatestRelease(ctx context.Context, repo, token string, allowPre bool) 
 }
 
 func fetchReleases(ctx context.Context, apiURL, token string) ([]Release, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-	if err != nil {
+	var releases []Release
+	if err := FetchJSON(ctx, apiURL, token, &releases); err != nil {
 		return nil, err
+	}
+	return releases, nil
+}
+
+// FetchJSON decodes the JSON served at url into v. An empty token sends no auth.
+func FetchJSON(ctx context.Context, url, token string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "token "+token)
@@ -148,19 +157,14 @@ func fetchReleases(ctx context.Context, apiURL, token string) ([]Release, error)
 
 	resp, err := githubHTTPClient.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-
-	var releases []Release
-	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-		return nil, err
-	}
-	return releases, nil
+	return json.NewDecoder(resp.Body).Decode(v)
 }
 
 func selectLatestResult(releases []Release, token string, allowPre bool) (*LatestResult, error) {

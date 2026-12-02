@@ -11,6 +11,8 @@ type SharedData struct {
 	Manifest *manifest.DailyManifest
 	AssetsDB *assets.AssetsDB
 	Mode     string
+	// guide is filled by the first client update that looks it up.
+	guide *guideRelease
 }
 
 type Options struct {

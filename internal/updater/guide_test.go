@@ -19,6 +19,19 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/manifest"
 )
 
+// TestMain keeps Run tests off the network; guide tests opt in with enableGuideLookup.
+func TestMain(m *testing.M) {
+	guideReleaseURL = ":" // fails to parse
+	os.Exit(m.Run())
+}
+
+func enableGuideLookup(t *testing.T) {
+	t.Helper()
+	old := guideReleaseURL
+	guideReleaseURL = "https://api.github.com/repos/GTNewHorizons/GTNH-Guide-Pack/releases/latest"
+	t.Cleanup(func() { guideReleaseURL = old })
+}
+
 func TestRunRepairsDefaultGuide(t *testing.T) {
 	const tag = "2.10.0-nightly-2026-11-24"
 	const latestPath = "/repos/GTNewHorizons/GTNH-Guide-Pack/releases/latest"
@@ -40,6 +53,8 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 		old                   []byte
 		body                  []byte
 		status, requests      int
+		failFirst             bool
+		runs                  int
 		want                  []byte
 	}{
 		{name: "replace stale", old: []byte("old guide"), body: guide, requests: 1, want: guide},
@@ -54,12 +69,14 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 		{name: "matching local digest without state", old: guide, want: guide, knownDigest: true},
 		{name: "latest", mode: manifest.ModeExperimental, latest: true, body: guide, requests: 1, want: guide},
 		{name: "force", force: true, body: guide, requests: 2, want: guide},
+		{name: "retry", failFirst: true, body: guide, requests: 2, want: guide},
+		{name: "cached download", knownDigest: true, force: true, body: guide, requests: 1, want: guide},
 		{name: "server", side: "server"},
 		{name: "dry run", dryRun: true, old: []byte("old guide"), want: []byte("old guide")},
-		{name: "unavailable", status: http.StatusNotFound, requests: 2, old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
+		{name: "unavailable", status: http.StatusNotFound, runs: 1, requests: 3, old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
 		{name: "missing asset", missingAsset: true, old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
 		{name: "invalid ZIP", body: []byte("broken"), requests: 2, old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
-		{name: "digest mismatch", body: guide, badDigest: true, requests: 2, old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
+		{name: "digest mismatch", body: guide, badDigest: true, runs: 1, requests: 3, old: []byte("old guide"), want: []byte("old guide"), wantWarning: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -110,7 +127,10 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 					w.WriteHeader(http.StatusNotFound)
 					return
 				}
-				requests.Add(1)
+				if requests.Add(1) == 1 && tc.failFirst {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
 				if tc.status != 0 {
 					w.WriteHeader(tc.status)
 					return
@@ -118,7 +138,8 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 				_, _ = w.Write(tc.body)
 			}))
 			defer server.Close()
-			defer rewriteAllHTTPClients(t, server, true)()
+			defer rewriteAllHTTPClients(t, server)()
+			enableGuideLookup(t)
 
 			instance := t.TempDir()
 			gameDir := filepath.Join(instance, ".minecraft")
@@ -160,7 +181,16 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 				InstanceDir: instance, NoVersionStamp: true, DryRun: tc.dryRun, Force: tc.force, Latest: tc.latest,
 				Shared: &SharedData{Mode: mode, Manifest: &manifest.DailyManifest{Config: manifestTag}, AssetsDB: &assets.AssetsDB{}},
 			}
-			for run := range 2 {
+			opts.CacheDir = t.TempDir()
+			runs := 2
+			if tc.runs != 0 {
+				runs = tc.runs
+			}
+			for run := range runs {
+				// A fresh SharedData makes every run look up the release.
+				shared := *opts.Shared
+				shared.guide = nil
+				opts.Shared = &shared
 				result, err := Run(context.Background(), opts)
 				if err != nil {
 					t.Fatal(err)
@@ -191,7 +221,7 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 			if got := int(requests.Load()); got != tc.requests {
 				t.Errorf("download requests = %d, want %d", got, tc.requests)
 			}
-			wantLatestRequests := int32(2)
+			wantLatestRequests := int32(runs)
 			if tc.side == "server" || tc.dryRun {
 				wantLatestRequests = 0
 			}
@@ -199,6 +229,35 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 				t.Errorf("latest release requests = %d, want %d", got, wantLatestRequests)
 			}
 		})
+	}
+}
+
+func TestLatestGuideReusesSharedLookup(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if strings.HasSuffix(r.URL.Path, ".json") {
+			_, _ = w.Write([]byte(`{"pack_game_version":"2.10.X"}`))
+			return
+		}
+		writeJSON(t, w, map[string]any{"tag_name": "1", "assets": []map[string]string{
+			{"name": "GTNH-Guide-Pack-1.zip", "browser_download_url": "https://github.com/guide.zip"},
+			{"name": "gtnh-pack-update.json", "browser_download_url": "https://github.com/gtnh-pack-update.json"},
+		}})
+	}))
+	defer server.Close()
+	defer rewriteAllHTTPClients(t, server)()
+	enableGuideLookup(t)
+
+	shared := &SharedData{}
+	for range 2 {
+		guide, err := latestGuide(t.Context(), "", shared)
+		if err != nil || guide.tag != "1" || guide.gameVersion != "2.10.X" {
+			t.Fatalf("latestGuide = %+v, %v", guide, err)
+		}
+	}
+	if got := requests.Load(); got != 2 {
+		t.Errorf("requests = %d, want 2 (release and metadata once)", got)
 	}
 }
 
