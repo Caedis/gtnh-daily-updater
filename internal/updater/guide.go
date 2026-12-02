@@ -5,11 +5,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +15,7 @@ import (
 	"time"
 
 	"github.com/caedis/gtnh-daily-updater/internal/config"
+	"github.com/caedis/gtnh-daily-updater/internal/downloader"
 	"github.com/caedis/gtnh-daily-updater/internal/fileutil"
 	"github.com/caedis/gtnh-daily-updater/internal/gitconfigs"
 	"github.com/caedis/gtnh-daily-updater/internal/github"
@@ -25,11 +24,24 @@ import (
 
 var errIncompatibleGuide = errors.New("incompatible guide")
 
+var guideReleaseURL = "https://api.github.com/repos/GTNewHorizons/GTNH-Guide-Pack/releases/latest"
+
+// guideRelease is the guide ZIP of a release and the GTNH version it targets.
+type guideRelease struct {
+	tag         string
+	asset       github.ReleaseAsset
+	gameVersion string
+}
+
 func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, state *config.LocalState, configVersion string) error {
 	if !strings.EqualFold(state.Side, "client") {
 		return nil
 	}
-	tag, asset, err := latestGuideAsset(ctx, opts.GithubToken, configVersion)
+	guide, err := latestGuide(ctx, opts.GithubToken, opts.Shared)
+	tag, asset := guide.tag, guide.asset
+	if err == nil {
+		err = checkGuideCompatibility(guide.gameVersion, configVersion)
+	}
 	if errors.Is(err, errIncompatibleGuide) {
 		logging.Infof("  DefaultGuide.zip (%s): skipped, %v\n", tag, err)
 		return nil
@@ -39,7 +51,10 @@ func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, stat
 		logging.Infof("  Warning: %v\n", err)
 		return err
 	}
-	expectedHash := strings.TrimPrefix(asset.Digest, "sha256:")
+	expectedHash, ok := strings.CutPrefix(asset.Digest, "sha256:")
+	if !ok {
+		expectedHash = ""
+	}
 
 	dest := filepath.Join(gameDir, filepath.FromSlash(gitconfigs.DefaultGuidePath))
 	installedHash := expectedHash
@@ -58,11 +73,8 @@ func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, stat
 	}
 
 	logging.Infof("Updating DefaultGuide.zip from GTNH-Guide-Pack %s...\n", tag)
-	data, err := fetchDefaultGuide(ctx, asset.BrowserDownloadURL)
+	data, err := fetchDefaultGuide(ctx, opts, gameDir, asset, expectedHash)
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
-	if err == nil && expectedHash != "" && !strings.EqualFold(hash, expectedHash) {
-		err = fmt.Errorf("guide ZIP SHA-256 mismatch")
-	}
 	if err == nil {
 		err = os.MkdirAll(filepath.Dir(dest), 0755)
 	}
@@ -86,33 +98,31 @@ func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, stat
 	return nil
 }
 
-func latestGuideAsset(ctx context.Context, token, configVersion string) (string, github.ReleaseAsset, error) {
+// latestGuide returns the Latest guide release, reusing a lookup already made for shared.
+func latestGuide(ctx context.Context, token string, shared *SharedData) (*guideRelease, error) {
+	if shared != nil && shared.guide != nil {
+		return shared.guide, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	const endpoint = "https://api.github.com/repos/GTNewHorizons/GTNH-Guide-Pack/releases/latest"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return "latest", github.ReleaseAsset{}, err
+	guide, err := fetchLatestGuide(ctx, token)
+	if err == nil && shared != nil {
+		shared.guide = guide
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "latest", github.ReleaseAsset{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "latest", github.ReleaseAsset{}, fmt.Errorf("looking up latest GTNH-Guide-Pack release: HTTP %d", resp.StatusCode)
-	}
+	return guide, err
+}
+
+// fetchLatestGuide also returns the release tag on errors past the release lookup.
+func fetchLatestGuide(ctx context.Context, token string) (*guideRelease, error) {
+	guide := &guideRelease{tag: "latest"}
 	var release github.Release
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		return "latest", github.ReleaseAsset{}, fmt.Errorf("reading GTNH-Guide-Pack release: %w", err)
+	if err := github.FetchJSON(ctx, guideReleaseURL, token, &release); err != nil {
+		return guide, fmt.Errorf("looking up latest GTNH-Guide-Pack release: %w", err)
 	}
 	if release.TagName == "" {
-		return "latest", github.ReleaseAsset{}, fmt.Errorf("GTNH-Guide-Pack release has no tag")
+		return guide, fmt.Errorf("GTNH-Guide-Pack release has no tag")
 	}
-	var guide github.ReleaseAsset
+	guide.tag = release.TagName
 	var metadataURL string
 	for _, asset := range release.Assets {
 		if asset.Name == "gtnh-pack-update.json" {
@@ -122,80 +132,78 @@ func latestGuideAsset(ctx context.Context, token, configVersion string) (string,
 		if !strings.HasPrefix(asset.Name, "GTNH-Guide-Pack-") || !strings.HasSuffix(asset.Name, ".zip") || asset.BrowserDownloadURL == "" {
 			continue
 		}
-		if guide.BrowserDownloadURL != "" {
-			return release.TagName, github.ReleaseAsset{}, fmt.Errorf("GTNH-Guide-Pack release has multiple guide ZIPs")
+		if guide.asset.BrowserDownloadURL != "" {
+			return guide, fmt.Errorf("GTNH-Guide-Pack release has multiple guide ZIPs")
 		}
-		guide = asset
+		guide.asset = asset
 	}
-	if guide.BrowserDownloadURL == "" {
-		return release.TagName, github.ReleaseAsset{}, fmt.Errorf("GTNH-Guide-Pack release has no guide ZIP")
+	if guide.asset.BrowserDownloadURL == "" {
+		return guide, fmt.Errorf("GTNH-Guide-Pack release has no guide ZIP")
 	}
-	if err := checkGuideCompatibility(ctx, metadataURL, configVersion); err != nil {
-		return release.TagName, github.ReleaseAsset{}, err
+	if metadataURL == "" {
+		return guide, fmt.Errorf("GTNH-Guide-Pack release has no gtnh-pack-update.json")
 	}
-	return release.TagName, guide, nil
+	var metadata struct {
+		GameVersion string `json:"pack_game_version"`
+	}
+	if err := github.FetchJSON(ctx, metadataURL, "", &metadata); err != nil {
+		return guide, fmt.Errorf("fetching guide compatibility: %w", err)
+	}
+	guide.gameVersion = metadata.GameVersion
+	return guide, nil
 }
 
 var configGameVersionPattern = regexp.MustCompile(`^([0-9]+\.[0-9]+)\.([0-9]+)(?:$|[-+])`)
 var guideGameVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.(?:[0-9]+|x)$`)
 
-func checkGuideCompatibility(ctx context.Context, metadataURL, configVersion string) error {
-	if metadataURL == "" {
-		return fmt.Errorf("GTNH-Guide-Pack release has no gtnh-pack-update.json")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("fetching guide compatibility: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("fetching guide compatibility: HTTP %d", resp.StatusCode)
-	}
-	var metadata struct {
-		GameVersion string `json:"pack_game_version"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&metadata); err != nil {
-		return fmt.Errorf("reading guide compatibility: %w", err)
-	}
+func checkGuideCompatibility(gameVersion, configVersion string) error {
 	version := configGameVersionPattern.FindStringSubmatch(configVersion)
-	target := strings.ToLower(strings.TrimSpace(metadata.GameVersion))
+	target := strings.ToLower(strings.TrimSpace(gameVersion))
 	if !guideGameVersionPattern.MatchString(target) {
-		return fmt.Errorf("invalid guide pack_game_version %q", metadata.GameVersion)
+		return fmt.Errorf("invalid guide pack_game_version %q", gameVersion)
 	}
 	if version == nil {
 		return fmt.Errorf("cannot determine GTNH version from config tag %q", configVersion)
 	}
 	if target != version[1]+".x" && target != version[1]+"."+version[2] {
-		return fmt.Errorf("%w: guide targets GTNH %s, selected config is %s", errIncompatibleGuide, metadata.GameVersion, configVersion)
+		return fmt.Errorf("%w: guide targets GTNH %s, selected config is %s", errIncompatibleGuide, gameVersion, configVersion)
 	}
 	return nil
 }
 
-func fetchDefaultGuide(ctx context.Context, assetURL string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
+// fetchDefaultGuide downloads and validates the guide ZIP, retrying and caching like mod jars.
+func fetchDefaultGuide(ctx context.Context, opts Options, gameDir string, asset github.ReleaseAsset, expectedHash string) ([]byte, error) {
+	stage, err := os.MkdirTemp(gameDir, ".guide-")
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
+	defer os.RemoveAll(stage)
+
+	// The hash in the name keeps a re-uploaded asset from hitting a stale cache entry.
+	dl := downloader.Download{URL: asset.BrowserDownloadURL, ModName: "GTNH-Guide-Pack", Filename: asset.Name}
+	cacheDir := ""
+	if expectedHash != "" {
+		dl.Filename = expectedHash + "-" + asset.Name
+		dl.ExpectedHash = expectedHash
+		dl.HashAlgo = "sha256"
+		cacheDir = resolveCacheDirectory(opts)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("downloading guide ZIP: HTTP %d", resp.StatusCode)
+	if result := downloader.Run(ctx, []downloader.Download{dl}, stage, 1, "", cacheDir, nil)[0]; result.Err != nil {
+		return nil, result.Err
 	}
 
+	path := filepath.Join(stage, fileutil.SanitizeFilename(dl.Filename))
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
 	const maxGuideBytes = 256 << 20
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxGuideBytes+1))
+	if info.Size() > maxGuideBytes {
+		return nil, fmt.Errorf("guide ZIP exceeds %d MiB", maxGuideBytes>>20)
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading guide ZIP: %w", err)
-	}
-	if len(data) > maxGuideBytes {
-		return nil, fmt.Errorf("guide ZIP exceeds %d MiB", maxGuideBytes>>20)
 	}
 	guide, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
