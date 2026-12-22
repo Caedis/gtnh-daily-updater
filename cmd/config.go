@@ -2,8 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 
 	stateconfig "github.com/caedis/gtnh-daily-updater/internal/config"
@@ -76,8 +76,7 @@ func resolveConfigPath(p string) string {
 }
 
 func runGitDiff(repoDir string, args []string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = repoDir
+	cmd := gitconfigs.GitCommand(context.Background(), repoDir, args...)
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr

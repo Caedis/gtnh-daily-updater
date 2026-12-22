@@ -3,6 +3,7 @@ package gitconfigs
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -38,7 +39,9 @@ func TestCloneLongPathsOnWindows(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dst, name)); err != nil {
 		t.Fatal(err)
 	}
-	if value, err := runGitOutput(ctx, dst, "config", "--get", "core.longpaths"); err != nil || strings.TrimSpace(value) != "true" {
+	// read repo config directly; runGitOutput would inject -c
+	value, err := exec.Command("git", "config", "--file", filepath.Join(dst, ".git", "config"), "--get", "core.longpaths").Output()
+	if err != nil || strings.TrimSpace(string(value)) != "true" {
 		t.Fatalf("core.longpaths = %q, err = %v", value, err)
 	}
 }

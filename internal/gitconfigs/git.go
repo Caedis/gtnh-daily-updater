@@ -15,9 +15,15 @@ func IsGitAvailable() bool {
 	return err == nil
 }
 
-func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+// GitCommand builds a git command for dir, enabling core.longpaths on Windows.
+func GitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
-		args = append([]string{"-c", "core.longpaths=true"}, args...)
+		if len(args) > 0 && args[0] == "clone" {
+			// clone -c persists the setting in the new repo
+			args = append([]string{"clone", "-c", "core.longpaths=true"}, args[1:]...)
+		} else {
+			args = append([]string{"-c", "core.longpaths=true"}, args...)
+		}
 	}
 	logging.Debugf("git %v (dir=%s)\n", args, dir)
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -27,7 +33,7 @@ func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 
 // runGit runs a git command in the given working directory.
 func runGit(ctx context.Context, dir string, args ...string) error {
-	cmd := gitCommand(ctx, dir, args...)
+	cmd := GitCommand(ctx, dir, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -40,7 +46,7 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 
 // runGitOutput runs a git command and returns its combined stdout+stderr.
 func runGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := gitCommand(ctx, dir, args...)
+	cmd := GitCommand(ctx, dir, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
