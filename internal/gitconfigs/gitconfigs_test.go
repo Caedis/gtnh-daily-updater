@@ -3,12 +3,48 @@ package gitconfigs
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/caedis/gtnh-daily-updater/internal/versionstamp"
 )
+
+func TestCloneLongPathsOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" || !IsGitAvailable() {
+		t.Skip("requires Git for Windows")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	ctx := context.Background()
+	src := t.TempDir()
+	gitInit(t, src)
+	name := strings.Repeat("q", 100) + ".json"
+	if err := os.WriteFile(filepath.Join(src, name), []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runGit(ctx, src, "add", name); err != nil {
+		t.Fatal(err)
+	}
+	if err := runGit(ctx, src, "commit", "-m", "Add quest"); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	dst := filepath.Join(root, strings.Repeat("a", max(1, 170-len(root))))
+	if err := runGit(ctx, root, "clone", src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, name)); err != nil {
+		t.Fatal(err)
+	}
+	// read repo config directly; runGitOutput would inject -c
+	value, err := exec.Command("git", "config", "--file", filepath.Join(dst, ".git", "config"), "--get", "core.longpaths").Output()
+	if err != nil || strings.TrimSpace(string(value)) != "true" {
+		t.Fatalf("core.longpaths = %q, err = %v", value, err)
+	}
+}
 
 func gitInit(t *testing.T, dir string) {
 	t.Helper()
