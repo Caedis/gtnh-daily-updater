@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
 	"os/exec"
+	"runtime"
 )
 
 // IsGitAvailable reports whether git is available on PATH.
@@ -14,11 +15,19 @@ func IsGitAvailable() bool {
 	return err == nil
 }
 
-// runGit runs a git command in the given working directory.
-func runGit(ctx context.Context, dir string, args ...string) error {
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		args = append([]string{"-c", "core.longpaths=true"}, args...)
+	}
 	logging.Debugf("git %v (dir=%s)\n", args, dir)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	return cmd
+}
+
+// runGit runs a git command in the given working directory.
+func runGit(ctx context.Context, dir string, args ...string) error {
+	cmd := gitCommand(ctx, dir, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -31,9 +40,7 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 
 // runGitOutput runs a git command and returns its combined stdout+stderr.
 func runGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	logging.Debugf("git %v (dir=%s)\n", args, dir)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd := gitCommand(ctx, dir, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
