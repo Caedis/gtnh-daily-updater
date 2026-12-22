@@ -1137,7 +1137,8 @@ func TestRun_AlreadyUpToDateRecordsDisplayVersion(t *testing.T) {
 	restoreClient := rewriteDefaultHTTPClient(t, server)
 
 	// Pre-fetch SharedData exactly as update-all does, then take the server
-	// offline: the up-to-date path below must make no further network calls.
+	// offline: the up-to-date path below must make no further network calls
+	// besides the guide lookup, which TestMain disables.
 	shared, err := FetchSharedData(context.Background(), "daily")
 	if err != nil {
 		t.Fatalf("FetchSharedData failed: %v", err)
@@ -1659,12 +1660,20 @@ func gitOutput(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
-// TestRun_StampsVersionAfterConfigSnapshot pins the ordering invariant: version
-// stamping must run after snapshotAndUpdateConfigsIfNeeded's Snapshot step,
-// because a git merge there would otherwise restore the pack's un-stamped
-// default and wipe an earlier stamp. The config version is left UNCHANGED
-// versus the manifest so only Snapshot runs (no ApplyUpdate, no network),
-// keeping the whole run offline.
+func TestConfigUpdateWithoutGitAllowsVersionStamp(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	state := &config.LocalState{ConfigVersion: "2.9.0"}
+	result := &UpdateResult{}
+	if err := snapshotAndUpdateConfigsIfNeeded(t.Context(), state, t.TempDir(), result, func(err error) error {
+		return err
+	}, "2.10.0"); err != nil {
+		t.Fatal(err)
+	}
+	if result.ConfigSkipped {
+		t.Fatal("missing git should not block version stamping")
+	}
+}
+
 func TestRunRecoversConfigMergeWhenAlreadyUpToDate(t *testing.T) {
 	if !gitconfigs.IsGitAvailable() {
 		t.Skip("git not available")
@@ -1710,6 +1719,12 @@ func TestRunRecoversConfigMergeWhenAlreadyUpToDate(t *testing.T) {
 	}
 }
 
+// TestRun_StampsVersionAfterConfigSnapshot pins the ordering invariant: version
+// stamping must run after snapshotAndUpdateConfigsIfNeeded's Snapshot step,
+// because a git merge there would otherwise restore the pack's un-stamped
+// default and wipe an earlier stamp. The config version is left UNCHANGED
+// versus the manifest so only Snapshot runs (no ApplyUpdate, no network),
+// keeping the whole run offline.
 func TestRun_StampsVersionAfterConfigSnapshot(t *testing.T) {
 	if !gitconfigs.IsGitAvailable() {
 		t.Skip("git not available")
