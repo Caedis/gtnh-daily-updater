@@ -416,7 +416,7 @@ func snapshotAndUpdateConfigsIfNeeded(ctx context.Context, state *config.LocalSt
 		return nil
 	}
 
-	// Always snapshot to capture player changes since last run
+	logging.Infoln("Saving local config changes...")
 	if err := gitconfigs.Snapshot(ctx, gameDir, state.Side, state.ConfigVersion); err != nil {
 		return rollback(fmt.Errorf("snapshotting configs: %w", err))
 	}
