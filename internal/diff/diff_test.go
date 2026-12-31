@@ -21,7 +21,7 @@ func TestCompute_WithExcludesAndExtras(t *testing.T) {
 	}
 
 	m := &manifest.DailyManifest{
-		GithubMods: map[string]manifest.ModInfo{
+		Mods: map[string]manifest.ModInfo{
 			"alpha":              {Version: "2.0.0", Side: "BOTH"},
 			"beta":               {Version: "1.0.0", Side: "CLIENT"},
 			"gamma":              {Version: "1.0.0", Side: "BOTH"},
@@ -75,7 +75,7 @@ func TestCompute_NilOptionsAndSideFiltering(t *testing.T) {
 		},
 	}
 	m := &manifest.DailyManifest{
-		GithubMods: map[string]manifest.ModInfo{
+		Mods: map[string]manifest.ModInfo{
 			"common":      {Version: "1.0.0", Side: "BOTH"},
 			"client-only": {Version: "1.0.0", Side: "CLIENT"},
 		},
@@ -96,7 +96,7 @@ func TestCompute_SameNameExtraOverridesManifest_Uninstalled(t *testing.T) {
 		Mods: map[string]config.InstalledMod{},
 	}
 	m := &manifest.DailyManifest{
-		GithubMods: map[string]manifest.ModInfo{
+		Mods: map[string]manifest.ModInfo{
 			"journeymap": {Version: "5.2.15-fairplay", Side: "CLIENT"},
 		},
 	}
@@ -123,7 +123,7 @@ func TestCompute_ExcludeAndSameNameExtra_NoDuplicateChanges(t *testing.T) {
 		},
 	}
 	m := &manifest.DailyManifest{
-		GithubMods: map[string]manifest.ModInfo{
+		Mods: map[string]manifest.ModInfo{
 			"journeymap": {Version: "5.2.15-fairplay", Side: "CLIENT"},
 		},
 	}

@@ -32,6 +32,7 @@ type LatestResult struct {
 	Version  string
 	Filename string
 	URL      string
+	AnonURL  string // browser URL to try without a token, set when IsAPI
 	IsAPI    bool
 	Digest   string // raw "sha256:..." from the chosen release asset
 }
@@ -145,6 +146,18 @@ func fetchReleases(ctx context.Context, apiURL, token string) ([]Release, error)
 	return releases, nil
 }
 
+// FetchJSONPreferToken is FetchJSON, retried without the token if that fails.
+func FetchJSONPreferToken(ctx context.Context, url, token string, v any) error {
+	err := FetchJSON(ctx, url, token, v)
+	if err == nil || token == "" || ctx.Err() != nil {
+		return err
+	}
+	if anonErr := FetchJSON(ctx, url, "", v); anonErr != nil {
+		return fmt.Errorf("%w; without token: %w", err, anonErr)
+	}
+	return nil
+}
+
 // FetchJSON decodes the JSON served at url into v. An empty token sends no auth.
 func FetchJSON(ctx context.Context, url, token string, v any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -187,8 +200,10 @@ func selectLatestResult(releases []Release, token string, allowPre bool) (*Lates
 		}
 
 		downloadURL := strings.TrimSpace(asset.BrowserDownloadURL)
+		anonURL := ""
 		isAPI := false
 		if token != "" && strings.TrimSpace(asset.URL) != "" {
+			anonURL = downloadURL
 			downloadURL = strings.TrimSpace(asset.URL)
 			isAPI = true
 		}
@@ -200,6 +215,7 @@ func selectLatestResult(releases []Release, token string, allowPre bool) (*Lates
 			Version:  tag,
 			Filename: strings.TrimSpace(asset.Name),
 			URL:      downloadURL,
+			AnonURL:  anonURL,
 			IsAPI:    isAPI,
 			Digest:   asset.Digest,
 		}

@@ -3,13 +3,13 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"regexp"
 	"strings"
 
 	"github.com/caedis/gtnh-daily-updater/internal/assets"
 	"github.com/caedis/gtnh-daily-updater/internal/config"
 	"github.com/caedis/gtnh-daily-updater/internal/curseforge"
+	"github.com/caedis/gtnh-daily-updater/internal/github"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
 	"github.com/caedis/gtnh-daily-updater/internal/modrinth"
 	"github.com/caedis/gtnh-daily-updater/internal/side"
@@ -98,23 +98,9 @@ A same-name extra overrides the manifest entry — no need to exclude first.`,
 		} else if repo, ok := strings.CutPrefix(spec.Source, "github:"); ok {
 			// GitHub source — validate repo exists
 			url := fmt.Sprintf("https://api.github.com/repos/%s", repo)
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-			if err != nil {
-				return fmt.Errorf("creating request: %w", err)
-			}
-			if token := getGithubToken(); token != "" {
-				req.Header.Set("Authorization", "token "+token)
-			}
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				return fmt.Errorf("checking GitHub repo: %w", err)
-			}
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusNotFound {
-				return fmt.Errorf("GitHub repository %q not found", repo)
-			}
-			if resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("GitHub API returned HTTP %d for %q", resp.StatusCode, repo)
+			var info struct{}
+			if err := github.FetchJSONPreferToken(ctx, url, getGithubToken(), &info); err != nil {
+				return fmt.Errorf("checking GitHub repository %q: %w", repo, err)
 			}
 			logging.Infof("  Validated GitHub repo: %s\n", repo)
 		} else if rest, ok := strings.CutPrefix(spec.Source, "curseforge:"); ok {

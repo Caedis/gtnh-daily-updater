@@ -174,7 +174,7 @@ func TestRefreshTrackedModsDoesNotPreserveRenamedIdentity(t *testing.T) {
 	})
 
 	m := &manifest.DailyManifest{
-		ExternalMods: map[string]manifest.ModInfo{
+		Mods: map[string]manifest.ModInfo{
 			newName: {
 				Version: version,
 				Side:    "BOTH",
