@@ -56,7 +56,10 @@ func Init(ctx context.Context, instanceDir, side, configVersion, mode string) er
 		return fmt.Errorf("fetching manifest: %w", err)
 	}
 	logging.Debugf("Verbose: manifest fetched updated=%s config=%s\n", m.LastUpdated, m.Config)
-	allManifestMods := m.AllMods()
+	if err := m.ResolveNames(db.NameForID); err != nil {
+		return err
+	}
+	allManifestMods := m.Mods
 
 	// Load existing state to preserve exclude/extra settings if re-initializing
 	existingState, _ := config.Load(instanceDir)

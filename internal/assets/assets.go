@@ -2,9 +2,7 @@ package assets
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,31 +12,32 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/semver"
 )
 
-const AssetsURL = "https://raw.githubusercontent.com/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json"
+// AssetsURL is the DreamAssemblerXXL source archive holding the split catalog.
+const AssetsURL = "https://codeload.github.com/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master"
 
 type AssetsDB struct {
-	Config       AssetEntry   `json:"config"`
-	Mods         []AssetEntry `json:"mods"`
-	Translations AssetEntry   `json:"translations"`
+	Config       AssetEntry
+	Mods         []AssetEntry
+	Translations AssetEntry
 
 	// Dev build counters, used for the displayed pack version.
-	LatestDaily        int `json:"latest_daily"`
-	LatestExperimental int `json:"latest_experimental"`
+	LatestDaily        int
+	LatestExperimental int
 
 	// Index built after parsing
 	modIndex           map[string]*AssetEntry
+	idNames            map[string]string // catalog ID → mod name
 	versionFilenameIdx map[string]string // "ModName/version" → filename
 }
 
 type AssetEntry struct {
+	ID            string         `json:"-"`
 	Name          string         `json:"name"`
 	LatestVersion string         `json:"latest_version"`
 	Versions      []VersionAsset `json:"versions"`
 	License       string         `json:"license"`
 	Side          string         `json:"side"`
-	Source        string         `json:"source"`
-	Type          string         `json:"type"`
-	Disabled      bool           `json:"disabled"`
+	Source        string         `json:"-"` // empty for GTNH-hosted mods
 }
 
 type VersionAsset struct {
@@ -47,6 +46,7 @@ type VersionAsset struct {
 	DownloadURL        string `json:"download_url"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Prerelease         bool   `json:"prerelease"`
+	SHA256             string `json:"sha256"` // empty when the catalog has none
 }
 
 // Fetch downloads and parses the assets DB from GitHub.
@@ -66,22 +66,16 @@ func Fetch(ctx context.Context) (*AssetsDB, error) {
 		return nil, fmt.Errorf("fetching assets: HTTP %d", resp.StatusCode)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	db, err := parseCatalog(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("reading assets: %w", err)
-	}
-
-	var db AssetsDB
-	if err := json.Unmarshal(data, &db); err != nil {
 		return nil, fmt.Errorf("parsing assets: %w", err)
 	}
-
-	db.BuildIndex()
-	return &db, nil
+	return db, nil
 }
 
 func (db *AssetsDB) BuildIndex() {
 	db.modIndex = make(map[string]*AssetEntry, len(db.Mods))
+	db.idNames = make(map[string]string, len(db.Mods))
 	db.versionFilenameIdx = make(map[string]string)
 	for i := range db.Mods {
 		// Sort versions by semver descending so newest is first
@@ -89,6 +83,7 @@ func (db *AssetsDB) BuildIndex() {
 			return semver.Compare(b.VersionTag, a.VersionTag) // reversed for descending
 		})
 		db.modIndex[db.Mods[i].Name] = &db.Mods[i]
+		db.idNames[db.Mods[i].ID] = db.Mods[i].Name
 		for _, v := range db.Mods[i].Versions {
 			key := db.Mods[i].Name + "/" + v.VersionTag
 			if v.Filename != "" {
@@ -102,6 +97,12 @@ func (db *AssetsDB) BuildIndex() {
 	slices.SortFunc(db.Config.Versions, func(a, b VersionAsset) int {
 		return semver.Compare(b.VersionTag, a.VersionTag)
 	})
+}
+
+// NameForID returns the mod name for a catalog ID.
+func (db *AssetsDB) NameForID(id string) (string, bool) {
+	name, ok := db.idNames[id]
+	return name, ok
 }
 
 // LookupMod finds a mod by name in the index.
@@ -282,6 +283,20 @@ func (db *AssetsDB) ResolveDownloadWithAuth(modName, version string) (apiURL, fi
 	}
 
 	return "", "", fmt.Errorf("version %q not found for mod %q", version, modName)
+}
+
+// SHA256 returns the catalog's hash for a mod version, or "" when unknown.
+func (db *AssetsDB) SHA256(modName, version string) string {
+	entry := db.LookupMod(modName)
+	if entry == nil {
+		return ""
+	}
+	for _, v := range entry.Versions {
+		if v.VersionTag == version {
+			return v.SHA256
+		}
+	}
+	return ""
 }
 
 // LatestAnyVersion returns the highest version tag for a mod, including pre-releases.

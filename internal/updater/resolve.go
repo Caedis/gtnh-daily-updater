@@ -2,10 +2,7 @@ package updater
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"path"
 	"regexp"
 	"strconv"
@@ -24,86 +21,77 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/semver"
 )
 
-// resolveModDownload resolves the download URL and filename for a mod, trying
-// extra downloads, --latest GitHub downloads, GitHub auth/public, and Maven in order.
+// resolveModDownload resolves how to download a mod: from extras, --latest
+// results, the catalog, or Maven when the catalog lacks the version. GitHub
+// downloads try the token first, then anonymously, then Maven.
 func resolveModDownload(ctx context.Context, db *assets.AssetsDB, modName, version, githubToken string, extraDownloads, latestDownloads map[string]resolvedExtra) (dl downloader.Download, ok bool) {
-	// Extra mod with pre-resolved download info
-	if dlInfo, isExtra := extraDownloads[modName]; isExtra {
-		dl := downloader.Download{
-			URL:          dlInfo.URL,
-			Filename:     dlInfo.Filename,
-			ModName:      modName,
-			IsGitHubAPI:  dlInfo.IsGitHubAPI,
-			ExpectedHash: dlInfo.ExpectedHash,
-			HashAlgo:     dlInfo.HashAlgo,
-		}
-		return withMavenFallback(ctx, dl, db, modName, version), true
+	info, ok := extraDownloads[modName]
+	if !ok {
+		info, ok = latestDownloads[modName]
+	}
+	if !ok {
+		info, ok = catalogDownload(db, modName, version, githubToken)
+	}
+	if !ok && db.IsGTNH(modName) {
+		var err error
+		info, err = mavenDownload(ctx, modName, version)
+		ok = err == nil
+	}
+	if !ok {
+		return downloader.Download{}, false
 	}
 
-	// --latest resolved from GitHub directly
-	if dlInfo, found := latestDownloads[modName]; found {
-		dl := downloader.Download{
-			URL:          dlInfo.URL,
-			Filename:     dlInfo.Filename,
-			ModName:      modName,
-			IsGitHubAPI:  dlInfo.IsGitHubAPI,
-			ExpectedHash: dlInfo.ExpectedHash,
-			HashAlgo:     dlInfo.HashAlgo,
-		}
-		return withMavenFallback(ctx, dl, db, modName, version), true
+	dl = downloader.Download{
+		URL:          info.URL,
+		AnonURL:      info.AnonURL,
+		Filename:     info.Filename,
+		ModName:      modName,
+		IsGitHubAPI:  info.IsGitHubAPI,
+		ExpectedHash: info.ExpectedHash,
+		HashAlgo:     info.HashAlgo,
 	}
-
-	// GitHub with auth
-	if githubToken != "" {
-		if apiURL, fn, err := db.ResolveDownloadWithAuth(modName, version); err == nil {
-			dl := downloader.Download{
-				URL:         apiURL,
-				Filename:    fn,
-				ModName:     modName,
-				IsGitHubAPI: true,
-			}
-			return withMavenFallback(ctx, dl, db, modName, version), true
+	if !info.NoMaven && db.IsGTNH(modName) && isGitHubDownload(dl.URL, dl.IsGitHubAPI) {
+		dl.MavenFallback = func(ctx context.Context) (string, string, error) {
+			info, err := mavenDownload(ctx, modName, version)
+			return info.URL, info.ExpectedHash, err
 		}
 	}
-
-	// GitHub public download
-	if url, filename, _, err := db.ResolveDownload(modName, version); err == nil {
-		dl := downloader.Download{
-			URL:      url,
-			Filename: filename,
-			ModName:  modName,
-		}
-		return withMavenFallback(ctx, dl, db, modName, version), true
-	}
-
-	// Maven fallback for GTNH-hosted mods
-	if db.IsGTNH(modName) {
-		if mavenURL, mavenFn, err := maven.DownloadURL(ctx, modName, version); err == nil && mavenURL != "" && mavenFn != "" {
-			d := downloader.Download{URL: mavenURL, Filename: mavenFn, ModName: modName}
-			if sha, _ := maven.FetchSHA256(ctx, mavenURL); sha != "" {
-				d.ExpectedHash = sha
-				d.HashAlgo = "sha256"
-			}
-			return d, true
-		}
-	}
-
-	return downloader.Download{}, false
+	return dl, true
 }
 
-func withMavenFallback(ctx context.Context, dl downloader.Download, db *assets.AssetsDB, modName, version string) downloader.Download {
-	if !db.IsGTNH(modName) || !isGitHubDownload(dl.URL, dl.IsGitHubAPI) {
-		return dl
+// catalogDownload builds a mod's download from its catalog entry. Only GitHub
+// API URLs use the token, so it is never sent to other hosts.
+func catalogDownload(db *assets.AssetsDB, modName, version, githubToken string) (resolvedExtra, bool) {
+	url, filename, isAPI, err := db.ResolveDownload(modName, version)
+	if err != nil {
+		return resolvedExtra{}, false
 	}
-	mavenURL, _, err := maven.DownloadURL(ctx, modName, version)
-	if err != nil || strings.TrimSpace(mavenURL) == "" || mavenURL == dl.URL {
-		return dl
+	info := resolvedExtra{URL: url, Filename: filename}
+	if isAPI && githubToken != "" {
+		if apiURL, _, err := db.ResolveDownloadWithAuth(modName, version); err == nil {
+			info.URL, info.AnonURL, info.IsGitHubAPI = apiURL, url, true
+		}
 	}
-	dl.MavenFallbackURL = mavenURL
-	if sha, _ := maven.FetchSHA256(ctx, mavenURL); sha != "" {
-		dl.MavenFallbackHash = sha
+	if sha := db.SHA256(modName, version); sha != "" {
+		info.ExpectedHash = sha
+		info.HashAlgo = "sha256"
 	}
-	return dl
+	return info, info.URL != ""
+}
+
+// mavenDownload looks up a mod's Maven jar. Its bytes can differ from the
+// cataloged jar, so it is checked against Maven's own hash.
+func mavenDownload(ctx context.Context, modName, version string) (resolvedExtra, error) {
+	url, filename, err := maven.DownloadURL(ctx, modName, version)
+	if err != nil {
+		return resolvedExtra{}, err
+	}
+	info := resolvedExtra{URL: url, Filename: filename}
+	if sha, _ := maven.FetchSHA256(ctx, url); sha != "" {
+		info.ExpectedHash = sha
+		info.HashAlgo = "sha256"
+	}
+	return info, nil
 }
 
 func isGitHubDownload(rawURL string, isGitHubAPI bool) bool {
@@ -187,6 +175,7 @@ func resolveLatestVersions(ctx context.Context, db *assets.AssetsDB, changes []d
 					if semver.Compare(gh.Version, currentVer) > 0 {
 						extra := resolvedExtra{
 							URL:         gh.URL,
+							AnonURL:     gh.AnonURL,
 							Filename:    gh.Filename,
 							IsGitHubAPI: gh.IsAPI,
 						}
@@ -284,38 +273,17 @@ func resolveExtraMod(ctx context.Context, name string, spec config.ExtraModSpec,
 			version = v
 		}
 
-		// Try Maven first for GTNH-hosted mods
-		if db.IsGTNH(name) {
-			mavenURL, mavenFn, err := maven.DownloadURL(ctx, name, version)
-			if err != nil {
+		dlInfo, ok := catalogDownload(db, name, version, githubToken)
+		if !ok {
+			if !db.IsGTNH(name) {
+				return diff.ResolvedExtraMod{}, resolvedExtra{}, fmt.Errorf("no download found for mod %q version %q", name, version)
+			}
+			// Pinned versions missing from the catalog may still be on Maven.
+			var err error
+			if dlInfo, err = mavenDownload(ctx, name, version); err != nil {
 				return diff.ResolvedExtraMod{}, resolvedExtra{}, err
 			}
-			logging.Debugf("Verbose: extra mod %s using maven download filename=%s\n", name, mavenFn)
-			extra := resolvedExtra{URL: mavenURL, Filename: mavenFn}
-			if sha, _ := maven.FetchSHA256(ctx, mavenURL); sha != "" {
-				extra.ExpectedHash = sha
-				extra.HashAlgo = "sha256"
-			}
-			return diff.ResolvedExtraMod{Version: version, Side: modSide}, extra, nil
 		}
-
-		url, filename, isAPI, err := db.ResolveDownload(name, version)
-		if err != nil {
-			return diff.ResolvedExtraMod{}, resolvedExtra{}, err
-		}
-
-		dlInfo := resolvedExtra{URL: url, Filename: filename, IsGitHubAPI: isAPI}
-
-		// If API URL and we have a token, prefer authenticated download
-		if isAPI && githubToken != "" {
-			apiURL, fn, err := db.ResolveDownloadWithAuth(name, version)
-			if err == nil {
-				dlInfo.URL = apiURL
-				dlInfo.Filename = fn
-				dlInfo.IsGitHubAPI = true
-			}
-		}
-
 		return diff.ResolvedExtraMod{Version: version, Side: modSide}, dlInfo, nil
 
 	case strings.HasPrefix(spec.Source, "curseforge:"):
@@ -397,32 +365,9 @@ func resolveExtraMod(ctx context.Context, name string, spec config.ExtraModSpec,
 			apiURL = fmt.Sprintf("https://api.github.com/repos/%s/releases/tags/%s", repo, version)
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-		if err != nil {
-			return diff.ResolvedExtraMod{}, resolvedExtra{}, fmt.Errorf("creating request: %w", err)
-		}
-		if githubToken != "" {
-			req.Header.Set("Authorization", "token "+githubToken)
-		}
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return diff.ResolvedExtraMod{}, resolvedExtra{}, fmt.Errorf("fetching GitHub release: %w", err)
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			return diff.ResolvedExtraMod{}, resolvedExtra{}, fmt.Errorf("GitHub API returned HTTP %d for %s", resp.StatusCode, apiURL)
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return diff.ResolvedExtraMod{}, resolvedExtra{}, fmt.Errorf("reading GitHub response: %w", err)
-		}
-
 		var release github.Release
-		if err := json.Unmarshal(body, &release); err != nil {
-			return diff.ResolvedExtraMod{}, resolvedExtra{}, fmt.Errorf("parsing GitHub release: %w", err)
+		if err := github.FetchJSONPreferToken(ctx, apiURL, githubToken, &release); err != nil {
+			return diff.ResolvedExtraMod{}, resolvedExtra{}, fmt.Errorf("fetching GitHub release %s: %w", apiURL, err)
 		}
 
 		version = release.TagName
@@ -445,8 +390,10 @@ func resolveExtraMod(ctx context.Context, name string, spec config.ExtraModSpec,
 			}
 		}
 		downloadURL := asset.BrowserDownloadURL
+		anonURL := ""
 		isGitHubAPI := false
 		if githubToken != "" && strings.TrimSpace(asset.URL) != "" {
+			anonURL = strings.TrimSpace(downloadURL)
 			downloadURL = strings.TrimSpace(asset.URL)
 			isGitHubAPI = true
 		}
@@ -454,7 +401,7 @@ func resolveExtraMod(ctx context.Context, name string, spec config.ExtraModSpec,
 			return diff.ResolvedExtraMod{}, resolvedExtra{}, fmt.Errorf("release asset %s has no download URL", asset.Name)
 		}
 		logging.Debugf("Verbose: extra mod %s GitHub release=%s asset=%s\n", name, version, asset.Name)
-		extra := resolvedExtra{URL: downloadURL, Filename: asset.Name, IsGitHubAPI: isGitHubAPI}
+		extra := resolvedExtra{URL: downloadURL, AnonURL: anonURL, Filename: asset.Name, IsGitHubAPI: isGitHubAPI, NoMaven: true}
 		if d := strings.TrimPrefix(asset.Digest, "sha256:"); d != "" && d != asset.Digest {
 			extra.ExpectedHash = d
 			extra.HashAlgo = "sha256"

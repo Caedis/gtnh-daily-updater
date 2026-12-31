@@ -1,8 +1,12 @@
 package updater
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -63,12 +67,12 @@ func TestRun_SanitizedFilenameNotRedownloaded(t *testing.T) {
 
 	server := newUpdaterMockServer(t, mockManifestAndAssets{
 		manifest: map[string]any{
-			"version":       "daily",
-			"last_version":  "daily-previous",
-			"last_updated":  "2026-02-20",
-			"config":        "cfg-1",
-			"github_mods":   map[string]any{"BiomesOPlenty": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-			"external_mods": map[string]any{},
+			"version":        "daily",
+			"last_version":   "daily-previous",
+			"last_updated":   "2026-02-20",
+			"config":         "cfg-1",
+			"schema_version": 2,
+			"mods":           map[string]any{"biomesoplenty": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 		},
 		assets: map[string]any{
 			"config": map[string]any{"versions": []any{}},
@@ -135,12 +139,12 @@ func TestRun_DoesNotShortCircuitOnManifestTimestampWithLatest(t *testing.T) {
 
 	server := newUpdaterMockServer(t, mockManifestAndAssets{
 		manifest: map[string]any{
-			"version":       "daily",
-			"last_version":  "daily-previous",
-			"last_updated":  "2026-02-20",
-			"config":        "cfg-1",
-			"github_mods":   map[string]any{"TestMod": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-			"external_mods": map[string]any{},
+			"version":        "daily",
+			"last_version":   "daily-previous",
+			"last_updated":   "2026-02-20",
+			"config":         "cfg-1",
+			"schema_version": 2,
+			"mods":           map[string]any{"testmod": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 		},
 		assets: map[string]any{
 			"config": map[string]any{"versions": []any{}},
@@ -229,15 +233,15 @@ func TestRun_LegacyNamedJarMigratedNoDuplicate(t *testing.T) {
 		switch r.URL.Path {
 		case "/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests/daily.json":
 			writeJSON(t, w, map[string]any{
-				"version":       "daily",
-				"last_version":  "daily-previous",
-				"last_updated":  "2026-02-20",
-				"config":        "cfg-1",
-				"github_mods":   map[string]any{"BiomesOPlenty": map[string]any{"version": "2.0.0", "side": "BOTH"}},
-				"external_mods": map[string]any{},
+				"version":        "daily",
+				"last_version":   "daily-previous",
+				"last_updated":   "2026-02-20",
+				"config":         "cfg-1",
+				"schema_version": 2,
+				"mods":           map[string]any{"biomesoplenty": map[string]any{"version_tag": "2.0.0", "side": "BOTH"}},
 			})
-		case "/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json":
-			writeJSON(t, w, map[string]any{
+		case "/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master":
+			writeCatalog(t, w, map[string]any{
 				"config": map[string]any{"versions": []any{}},
 				"mods": []any{
 					map[string]any{
@@ -329,15 +333,15 @@ func TestRun_UsesExperimentalManifestFromState(t *testing.T) {
 		case "/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests/experimental.json":
 			experimentalRequests++
 			writeJSON(t, w, map[string]any{
-				"version":       "experimental",
-				"last_version":  "experimental-previous",
-				"last_updated":  "2026-02-21",
-				"config":        "cfg-exp-1",
-				"github_mods":   map[string]any{},
-				"external_mods": map[string]any{},
+				"version":        "experimental",
+				"last_version":   "experimental-previous",
+				"last_updated":   "2026-02-21",
+				"config":         "cfg-exp-1",
+				"schema_version": 2,
+				"mods":           map[string]any{},
 			})
-		case "/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json":
-			writeJSON(t, w, map[string]any{
+		case "/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master":
+			writeCatalog(t, w, map[string]any{
 				"config": map[string]any{"versions": []any{}},
 				"mods":   []any{},
 			})
@@ -395,12 +399,12 @@ func TestRun_LatestDowngradeResolvedBackToInstalledBecomesUnchanged(t *testing.T
 
 	server := newUpdaterMockServer(t, mockManifestAndAssets{
 		manifest: map[string]any{
-			"version":       "daily",
-			"last_version":  "daily-previous",
-			"last_updated":  "2026-02-20",
-			"config":        "cfg-1",
-			"github_mods":   map[string]any{"TestMod": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-			"external_mods": map[string]any{},
+			"version":        "daily",
+			"last_version":   "daily-previous",
+			"last_updated":   "2026-02-20",
+			"config":         "cfg-1",
+			"schema_version": 2,
+			"mods":           map[string]any{"testmod": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 		},
 		assets: map[string]any{
 			"config": map[string]any{"versions": []any{}},
@@ -478,12 +482,12 @@ func TestRun_RemovesExcludedInstalledMod(t *testing.T) {
 
 	server := newUpdaterMockServer(t, mockManifestAndAssets{
 		manifest: map[string]any{
-			"version":       "daily",
-			"last_version":  "daily-previous",
-			"last_updated":  "2026-02-20",
-			"config":        "cfg-1",
-			"github_mods":   map[string]any{"TestMod": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-			"external_mods": map[string]any{},
+			"version":        "daily",
+			"last_version":   "daily-previous",
+			"last_updated":   "2026-02-20",
+			"config":         "cfg-1",
+			"schema_version": 2,
+			"mods":           map[string]any{"testmod": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 		},
 		assets: map[string]any{
 			"config": map[string]any{"versions": []any{}},
@@ -563,12 +567,12 @@ func TestRun_LatestOutOfAssetsDBIsNotRepeatedlyAdded(t *testing.T) {
 
 	server := newUpdaterMockServer(t, mockManifestAndAssets{
 		manifest: map[string]any{
-			"version":       "daily",
-			"last_version":  "daily-previous",
-			"last_updated":  "2026-02-20",
-			"config":        "cfg-1",
-			"github_mods":   map[string]any{"TestMod": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-			"external_mods": map[string]any{},
+			"version":        "daily",
+			"last_version":   "daily-previous",
+			"last_updated":   "2026-02-20",
+			"config":         "cfg-1",
+			"schema_version": 2,
+			"mods":           map[string]any{"testmod": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 		},
 		assets: map[string]any{
 			"config": map[string]any{"versions": []any{}},
@@ -630,19 +634,20 @@ func TestRun_GitHubDownloadFailureFallsBackToMaven(t *testing.T) {
 	}
 
 	var githubAttempts, mavenAttempts int
+	var order []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests/daily.json":
 			writeJSON(t, w, map[string]any{
-				"version":       "daily",
-				"last_version":  "daily-previous",
-				"last_updated":  "2026-02-20",
-				"config":        "cfg-1",
-				"github_mods":   map[string]any{"TestMod": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-				"external_mods": map[string]any{},
+				"version":        "daily",
+				"last_version":   "daily-previous",
+				"last_updated":   "2026-02-20",
+				"config":         "cfg-1",
+				"schema_version": 2,
+				"mods":           map[string]any{"testmod": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 			})
-		case "/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json":
-			writeJSON(t, w, map[string]any{
+		case "/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master":
+			writeCatalog(t, w, map[string]any{
 				"config": map[string]any{"versions": []any{}},
 				"mods": []any{
 					map[string]any{
@@ -667,14 +672,21 @@ func TestRun_GitHubDownloadFailureFallsBackToMaven(t *testing.T) {
 			if got := r.Header.Get("Authorization"); got != "token test-token" {
 				t.Fatalf("unexpected Authorization header: %q", got)
 			}
+			order = append(order, "token")
 			w.WriteHeader(http.StatusForbidden)
+		case "/GTNewHorizons/TestMod/releases/download/1.0.0/TestMod-1.0.0.jar":
+			if got := r.Header.Get("Authorization"); got != "" {
+				t.Errorf("anonymous request sent Authorization %q", got)
+			}
+			order = append(order, "anon")
+			w.WriteHeader(http.StatusNotFound)
 		case "/repository/releases/com/github/GTNewHorizons/TestMod/1.0.0/TestMod-1.0.0.jar":
 			mavenAttempts++
+			order = append(order, "maven")
 			if _, err := w.Write([]byte("from-maven")); err != nil {
 				t.Fatalf("writing maven response: %v", err)
 			}
 		case "/repository/releases/com/github/GTNewHorizons/TestMod/1.0.0/TestMod-1.0.0.jar.sha256":
-			// withMavenFallback probes for a fallback hash; none published here.
 			w.WriteHeader(http.StatusNotFound)
 		case "/service/rest/v1/search":
 			writeJSON(t, w, map[string]any{
@@ -705,6 +717,9 @@ func TestRun_GitHubDownloadFailureFallsBackToMaven(t *testing.T) {
 	}
 	if mavenAttempts == 0 {
 		t.Fatalf("expected Maven fallback attempt")
+	}
+	if got := strings.Join(order, ","); got != "token,anon,maven" {
+		t.Fatalf("download order = %s, want token,anon,maven", got)
 	}
 
 	jarPath := filepath.Join(instanceDir, "mods", "TestMod-1.0.0.jar")
@@ -742,15 +757,15 @@ func TestRun_NonGTNHGroupResolvesAndDownloads(t *testing.T) {
 		switch r.URL.Path {
 		case "/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests/daily.json":
 			writeJSON(t, w, map[string]any{
-				"version":       "daily",
-				"last_version":  "daily-previous",
-				"last_updated":  "2026-02-20",
-				"config":        "cfg-1",
-				"github_mods":   map[string]any{"Automagy": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-				"external_mods": map[string]any{},
+				"version":        "daily",
+				"last_version":   "daily-previous",
+				"last_updated":   "2026-02-20",
+				"config":         "cfg-1",
+				"schema_version": 2,
+				"mods":           map[string]any{"automagy": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 			})
-		case "/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json":
-			writeJSON(t, w, map[string]any{
+		case "/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master":
+			writeCatalog(t, w, map[string]any{
 				"config": map[string]any{"versions": []any{}},
 				"mods": []any{
 					map[string]any{
@@ -772,6 +787,8 @@ func TestRun_NonGTNHGroupResolvesAndDownloads(t *testing.T) {
 			})
 		case "/repos/GTNewHorizons/Automagy/releases/assets/1":
 			githubAttempts++
+			w.WriteHeader(http.StatusForbidden)
+		case "/GTNewHorizons/Automagy/releases/download/1.0.0/Automagy-1.0.0.jar":
 			w.WriteHeader(http.StatusForbidden)
 		case "/repository/releases/tuhljin/automagy/Automagy/1.0.0/Automagy-1.0.0.jar":
 			mavenAttempts++
@@ -848,15 +865,15 @@ func TestRun_UpdatesDisabledModKeepsDisabledSuffix(t *testing.T) {
 		switch r.URL.Path {
 		case "/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests/daily.json":
 			writeJSON(t, w, map[string]any{
-				"version":       "daily",
-				"last_version":  "daily-previous",
-				"last_updated":  "2026-02-20",
-				"config":        "cfg-1",
-				"github_mods":   map[string]any{"TestMod": map[string]any{"version": "2.0.0", "side": "BOTH"}},
-				"external_mods": map[string]any{},
+				"version":        "daily",
+				"last_version":   "daily-previous",
+				"last_updated":   "2026-02-20",
+				"config":         "cfg-1",
+				"schema_version": 2,
+				"mods":           map[string]any{"testmod": map[string]any{"version_tag": "2.0.0", "side": "BOTH"}},
 			})
-		case "/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json":
-			writeJSON(t, w, map[string]any{
+		case "/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master":
+			writeCatalog(t, w, map[string]any{
 				"config": map[string]any{"versions": []any{}},
 				"mods": []any{
 					map[string]any{
@@ -950,7 +967,7 @@ func TestResolveExtraMod_GitHubSourceUsesAPIURLWithToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	restoreClient := rewriteDefaultHTTPClient(t, server)
+	restoreClient := rewriteAllHTTPClients(t, server)
 	defer restoreClient()
 
 	_, dl, err := resolveExtraMod(
@@ -997,7 +1014,7 @@ func TestResolveExtraMod_GitHubSourceUsesBrowserURLWithoutToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	restoreClient := rewriteDefaultHTTPClient(t, server)
+	restoreClient := rewriteAllHTTPClients(t, server)
 	defer restoreClient()
 
 	_, dl, err := resolveExtraMod(
@@ -1039,12 +1056,12 @@ func TestStatus_ResolvesUnpinnedExtraVersionsBeforeDiff(t *testing.T) {
 
 	server := newUpdaterMockServer(t, mockManifestAndAssets{
 		manifest: map[string]any{
-			"version":       "daily",
-			"last_version":  "daily-previous",
-			"last_updated":  "2026-02-20",
-			"config":        "cfg-1",
-			"github_mods":   map[string]any{},
-			"external_mods": map[string]any{},
+			"version":        "daily",
+			"last_version":   "daily-previous",
+			"last_updated":   "2026-02-20",
+			"config":         "cfg-1",
+			"schema_version": 2,
+			"mods":           map[string]any{},
 		},
 		assets: map[string]any{
 			"config": map[string]any{"versions": []any{}},
@@ -1120,12 +1137,12 @@ func TestRun_AlreadyUpToDateRecordsDisplayVersion(t *testing.T) {
 
 	server := newUpdaterMockServer(t, mockManifestAndAssets{
 		manifest: map[string]any{
-			"version":       "daily",
-			"last_version":  "daily-previous",
-			"last_updated":  manifestDate,
-			"config":        configVersion,
-			"github_mods":   map[string]any{},
-			"external_mods": map[string]any{},
+			"version":        "daily",
+			"last_version":   "daily-previous",
+			"last_updated":   manifestDate,
+			"config":         configVersion,
+			"schema_version": 2,
+			"mods":           map[string]any{},
 		},
 		assets: map[string]any{
 			"config":              map[string]any{"versions": []any{}},
@@ -1182,12 +1199,68 @@ func newUpdaterMockServer(t *testing.T, data mockManifestAndAssets) *httptest.Se
 			writeJSON(t, w, data.manifest)
 		case "/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests/experimental.json":
 			writeJSON(t, w, data.manifest)
-		case "/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json":
-			writeJSON(t, w, data.assets)
+		case "/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master":
+			writeCatalog(t, w, data.assets)
 		default:
 			t.Fatalf("unexpected request path: %s", r.URL.Path)
 		}
 	}))
+}
+
+// writeCatalog serves a flat mock assets payload as a DreamAssemblerXXL source
+// archive. Catalog IDs are lowercased mod names.
+func writeCatalog(t *testing.T, w http.ResponseWriter, payload any) {
+	t.Helper()
+	gz := gzip.NewWriter(w)
+	tw := tar.NewWriter(gz)
+	add := func(name string, docs ...any) {
+		var buf bytes.Buffer
+		for _, doc := range docs {
+			if err := json.NewEncoder(&buf).Encode(doc); err != nil {
+				t.Fatalf("encoding %s: %v", name, err)
+			}
+		}
+		hdr := &tar.Header{Name: "DreamAssemblerXXL-master/" + name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(buf.Len())}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatalf("writing %s: %v", name, err)
+		}
+		if _, err := tw.Write(buf.Bytes()); err != nil {
+			t.Fatalf("writing %s: %v", name, err)
+		}
+	}
+
+	data := payload.(map[string]any)
+	add("automated-builds-metadata/daily.json", map[string]any{"latest": data["latest_daily"]})
+	add("automated-builds-metadata/experimental.json", map[string]any{"latest": data["latest_experimental"]})
+	add("catalog/config.json", data["config"])
+	add("catalog/format.json", map[string]any{"schema_version": 2})
+	for _, m := range data["mods"].([]any) {
+		mod := m.(map[string]any)
+		id := strings.ToLower(mod["name"].(string))
+		section := "github_mods"
+		if source, _ := mod["source"].(string); source != "" {
+			section = "external_mods"
+		}
+		add("catalog/mods/"+id+".json", map[string]any{"name": mod["name"], "side": mod["side"], "legacy_section": section})
+		add("catalog/state/"+id+".json", map[string]any{"latest_version": mod["latest_version"]})
+		var rows []any
+		for _, v := range mod["versions"].([]any) {
+			version := v.(map[string]any)
+			rows = append(rows, map[string]any{
+				"version_tag": version["version_tag"],
+				"filename":    version["filename"],
+				"prerelease":  version["prerelease"],
+				"origin": map[string]any{
+					"download_url":         version["download_url"],
+					"browser_download_url": version["browser_download_url"],
+				},
+			})
+		}
+		add("catalog/versions/"+id+".jsonl", rows...)
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatalf("closing archive: %v", err)
+	}
 }
 
 func writeJSON(t *testing.T, w http.ResponseWriter, payload any) {
@@ -1281,15 +1354,15 @@ func TestResolveLatest_GitHubPreferredOverMavenNoToken(t *testing.T) {
 		switch r.URL.Path {
 		case "/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests/daily.json":
 			writeJSON(t, w, map[string]any{
-				"version":       "daily",
-				"last_version":  "daily-previous",
-				"last_updated":  "2026-02-20",
-				"config":        "cfg-1",
-				"github_mods":   map[string]any{"TestMod": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-				"external_mods": map[string]any{},
+				"version":        "daily",
+				"last_version":   "daily-previous",
+				"last_updated":   "2026-02-20",
+				"config":         "cfg-1",
+				"schema_version": 2,
+				"mods":           map[string]any{"testmod": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 			})
-		case "/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json":
-			writeJSON(t, w, map[string]any{
+		case "/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master":
+			writeCatalog(t, w, map[string]any{
 				"config": map[string]any{"versions": []any{}},
 				"mods": []any{
 					map[string]any{
@@ -1334,11 +1407,6 @@ func TestResolveLatest_GitHubPreferredOverMavenNoToken(t *testing.T) {
 			if _, err := w.Write([]byte("from-github-1.2.0")); err != nil {
 				t.Fatalf("write jar: %v", err)
 			}
-		case "/repository/releases/com/github/GTNewHorizons/TestMod/1.2.0/TestMod-1.2.0.jar.sha256",
-			"/repository/releases/com/github/GTNewHorizons/TestMod/1.2.0/TestMod-1.2.0.jar":
-			// withMavenFallback probes Maven for a fallback hash/URL on the
-			// GitHub-chosen version; the GitHub download succeeds so this is unused.
-			w.WriteHeader(http.StatusNotFound)
 		case "/repos/GTNewHorizons/GT-New-Horizons-Modpack/releases":
 			writeJSON(t, w, []any{})
 		case "/service/rest/v1/search":
@@ -1401,12 +1469,12 @@ func TestResolveLatest_AuthFailsFallsBackToAnon(t *testing.T) {
 		case "/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests/daily.json":
 			writeJSON(t, w, map[string]any{
 				"version": "daily", "last_version": "daily-previous", "last_updated": "2026-02-20",
-				"config":        "cfg-1",
-				"github_mods":   map[string]any{"TestMod": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-				"external_mods": map[string]any{},
+				"config":         "cfg-1",
+				"schema_version": 2,
+				"mods":           map[string]any{"testmod": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 			})
-		case "/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json":
-			writeJSON(t, w, map[string]any{
+		case "/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master":
+			writeCatalog(t, w, map[string]any{
 				"config": map[string]any{"versions": []any{}},
 				"mods": []any{map[string]any{
 					"name": "TestMod", "latest_version": "1.0.0", "source": "", "side": "BOTH",
@@ -1491,12 +1559,12 @@ func TestResolveLatest_GitHubUnreachableUsesMaven(t *testing.T) {
 		case "/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests/daily.json":
 			writeJSON(t, w, map[string]any{
 				"version": "daily", "last_version": "daily-previous", "last_updated": "2026-02-20",
-				"config":        "cfg-1",
-				"github_mods":   map[string]any{"TestMod": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-				"external_mods": map[string]any{},
+				"config":         "cfg-1",
+				"schema_version": 2,
+				"mods":           map[string]any{"testmod": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 			})
-		case "/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json":
-			writeJSON(t, w, map[string]any{
+		case "/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master":
+			writeCatalog(t, w, map[string]any{
 				"config": map[string]any{"versions": []any{}},
 				"mods": []any{map[string]any{
 					"name": "TestMod", "latest_version": "1.0.0", "source": "", "side": "BOTH",
@@ -1570,12 +1638,12 @@ func TestResolveLatest_GitHubOlderDoesNotConsultMaven(t *testing.T) {
 		case "/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests/daily.json":
 			writeJSON(t, w, map[string]any{
 				"version": "daily", "last_version": "daily-previous", "last_updated": "2026-02-20",
-				"config":        "cfg-1",
-				"github_mods":   map[string]any{"TestMod": map[string]any{"version": "1.0.0", "side": "BOTH"}},
-				"external_mods": map[string]any{},
+				"config":         "cfg-1",
+				"schema_version": 2,
+				"mods":           map[string]any{"testmod": map[string]any{"version_tag": "1.0.0", "side": "BOTH"}},
 			})
-		case "/GTNewHorizons/DreamAssemblerXXL/master/gtnh-assets.json":
-			writeJSON(t, w, map[string]any{
+		case "/GTNewHorizons/DreamAssemblerXXL/tar.gz/refs/heads/master":
+			writeCatalog(t, w, map[string]any{
 				"config": map[string]any{"versions": []any{}},
 				"mods": []any{map[string]any{
 					"name": "TestMod", "latest_version": "1.0.0", "source": "", "side": "BOTH",
@@ -1776,11 +1844,10 @@ func TestRun_StampsVersionAfterConfigSnapshot(t *testing.T) {
 	}
 
 	m := &manifest.DailyManifest{
-		Version:      "daily",
-		LastUpdated:  "2026-07-28T00:00:00+00:00",
-		Config:       "cfg-1", // unchanged vs state: ApplyUpdate is never invoked
-		GithubMods:   map[string]manifest.ModInfo{},
-		ExternalMods: map[string]manifest.ModInfo{},
+		Version:     "daily",
+		LastUpdated: "2026-07-28T00:00:00+00:00",
+		Config:      "cfg-1", // unchanged vs state: ApplyUpdate is never invoked
+		Mods:        map[string]manifest.ModInfo{},
 	}
 	db := &assets.AssetsDB{LatestDaily: 648}
 
@@ -1823,11 +1890,10 @@ func TestRun_StampsVersionAfterConfigSnapshot(t *testing.T) {
 func TestRun_OldVersionFallsBackToConfigVersion(t *testing.T) {
 	const cfgVersion = "2.9.0-nightly-2026-07-28"
 	m := &manifest.DailyManifest{
-		Version:      "daily",
-		LastUpdated:  "2026-07-28T00:00:00+00:00",
-		Config:       cfgVersion, // unchanged vs state: keeps the run offline (no ApplyUpdate)
-		GithubMods:   map[string]manifest.ModInfo{},
-		ExternalMods: map[string]manifest.ModInfo{},
+		Version:     "daily",
+		LastUpdated: "2026-07-28T00:00:00+00:00",
+		Config:      cfgVersion, // unchanged vs state: keeps the run offline (no ApplyUpdate)
+		Mods:        map[string]manifest.ModInfo{},
 	}
 	db := &assets.AssetsDB{LatestDaily: 648}
 	wantNewVersion := "2.9.x (Daily 648) - 2026-07-28"

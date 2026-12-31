@@ -62,10 +62,11 @@ type UpdateResult struct {
 
 // resolvedExtra holds download info for an extra mod resolved before download.
 type resolvedExtra struct {
-	URL               string
-	Filename          string
-	IsGitHubAPI       bool
-	ExpectedHash      string
-	HashAlgo          string
-	MavenFallbackHash string
+	URL          string
+	AnonURL      string // tried without a token if URL fails
+	Filename     string
+	IsGitHubAPI  bool
+	ExpectedHash string
+	HashAlgo     string
+	NoMaven      bool // set for github: extras, whose jar may not be GTNH's
 }

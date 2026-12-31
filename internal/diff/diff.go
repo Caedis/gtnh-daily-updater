@@ -45,7 +45,7 @@ type ComputeOptions struct {
 // and state.Mods to the manifest's casing before calling Compute (see
 // updater.CanonicalizeStateNames).
 func Compute(state *config.LocalState, newManifest *manifest.DailyManifest, opts *ComputeOptions) []ModChange {
-	newMods := newManifest.AllMods()
+	newMods := newManifest.Mods
 	sideMode := state.Side
 
 	// Build exclude set for O(1) lookups
