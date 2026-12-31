@@ -20,11 +20,9 @@ func TestCanonicalizeStateNames(t *testing.T) {
 		},
 	}
 	m := &manifest.DailyManifest{
-		GithubMods: map[string]manifest.ModInfo{
+		Mods: map[string]manifest.ModInfo{
 			"JourneyMap": {Version: "5.2.15", Side: "CLIENT"},
-		},
-		ExternalMods: map[string]manifest.ModInfo{
-			"OtherMod": {Version: "1.0", Side: "BOTH"},
+			"OtherMod":   {Version: "1.0", Side: "BOTH"},
 		},
 	}
 

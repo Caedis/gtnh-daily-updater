@@ -71,12 +71,11 @@ func fetchAndLogManifest(ctx context.Context, mode string) (*manifest.DailyManif
 		return nil, fmt.Errorf("fetching manifest: %w", err)
 	}
 	logging.Debugf(
-		"Verbose: fetched manifest version=%s updated=%s config=%s github-mods=%d external-mods=%d\n",
+		"Verbose: fetched manifest version=%s updated=%s config=%s mods=%d\n",
 		m.Version,
 		m.LastUpdated,
 		m.Config,
-		len(m.GithubMods),
-		len(m.ExternalMods),
+		len(m.Mods),
 	)
 	return m, nil
 }
@@ -91,6 +90,21 @@ func fetchAndLogAssetsDB(ctx context.Context) (*assets.AssetsDB, error) {
 	return db, nil
 }
 
+func fetchManifestAndAssets(ctx context.Context, mode string) (*manifest.DailyManifest, *assets.AssetsDB, error) {
+	m, err := fetchAndLogManifest(ctx, mode)
+	if err != nil {
+		return nil, nil, err
+	}
+	db, err := fetchAndLogAssetsDB(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := m.ResolveNames(db.NameForID); err != nil {
+		return nil, nil, err
+	}
+	return m, db, nil
+}
+
 // FetchSharedData fetches the manifest and assets DB that can be reused
 // across multiple sequential profile updates to save bandwidth.
 func FetchSharedData(ctx context.Context, mode string) (*SharedData, error) {
@@ -99,11 +113,7 @@ func FetchSharedData(ctx context.Context, mode string) (*SharedData, error) {
 		return nil, err
 	}
 
-	m, err := fetchAndLogManifest(ctx, parsedMode)
-	if err != nil {
-		return nil, err
-	}
-	db, err := fetchAndLogAssetsDB(ctx)
+	m, db, err := fetchManifestAndAssets(ctx, parsedMode)
 	if err != nil {
 		return nil, err
 	}
@@ -121,11 +131,7 @@ func resolveSharedData(ctx context.Context, state *config.LocalState, shared *Sh
 			return shared.Manifest, shared.AssetsDB, mode, nil
 		}
 	}
-	m, err := fetchAndLogManifest(ctx, mode)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	db, err := fetchAndLogAssetsDB(ctx)
+	m, db, err := fetchManifestAndAssets(ctx, mode)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -134,7 +140,7 @@ func resolveSharedData(ctx context.Context, state *config.LocalState, shared *Sh
 
 func refreshTrackedMods(state *config.LocalState, db *assets.AssetsDB, m *manifest.DailyManifest, modsDir string) error {
 	logging.Infoln("Scanning mods directory...")
-	allManifestMods := m.AllMods()
+	allManifestMods := m.Mods
 
 	filenameIdx := db.BuildFilenameIndex()
 	// Do not apply excludes during refresh. Excluded manifest mods still need to

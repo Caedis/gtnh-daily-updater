@@ -54,6 +54,9 @@ func Status(ctx context.Context, instanceDir, githubToken, curseforgeKey string)
 		if err != nil {
 			return fmt.Errorf("fetching assets DB: %w", err)
 		}
+		if err := m.ResolveNames(db.NameForID); err != nil {
+			return err
+		}
 	}
 
 	current, latest := statusVersions(state, m, db, mode)

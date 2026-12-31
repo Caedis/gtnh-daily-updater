@@ -19,11 +19,8 @@ func canonicalizeStateNames(state *config.LocalState, m *manifest.DailyManifest)
 		return false
 	}
 
-	manifestCanon := make(map[string]string, len(m.GithubMods)+len(m.ExternalMods))
-	for k := range m.GithubMods {
-		manifestCanon[strings.ToLower(k)] = k
-	}
-	for k := range m.ExternalMods {
+	manifestCanon := make(map[string]string, len(m.Mods))
+	for k := range m.Mods {
 		manifestCanon[strings.ToLower(k)] = k
 	}
 

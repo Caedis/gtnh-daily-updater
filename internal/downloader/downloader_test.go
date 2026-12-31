@@ -320,3 +320,47 @@ func TestRun_CacheMismatchInvalidatesSidecar(t *testing.T) {
 		t.Fatalf("cache jar = %q", jar)
 	}
 }
+
+func TestRun_CacheSidecarDisagreesWithUpstream(t *testing.T) {
+	// A jar matching its own sidecar is still refetched if upstream's hash differs.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, goodBytes)
+	}))
+	defer srv.Close()
+	cache := t.TempDir()
+	dest := t.TempDir()
+	jar := filepath.Join(cache, "m", "x.jar")
+	os.MkdirAll(filepath.Dir(jar), 0755)
+	os.WriteFile(jar, []byte("stale"), 0644)
+	staleSHA, err := fileHash(jar, "sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(jar+".sha256", []byte(staleSHA+"\n"), 0644)
+
+	results := Run(context.Background(),
+		[]Download{{URL: srv.URL, Filename: "x.jar", ModName: "m", ExpectedHash: goodSHA256, HashAlgo: "sha256"}},
+		dest, 1, "", cache, nil,
+	)
+	if results[0].Err != nil {
+		t.Fatal(results[0].Err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dest, "x.jar"))
+	if string(got) != goodBytes {
+		t.Fatalf("dest = %q", got)
+	}
+	if sidecar, _ := readCacheSidecar(jar); sidecar != goodSHA256 {
+		t.Fatalf("sidecar = %q, want %s", sidecar, goodSHA256)
+	}
+}
+
+func TestValidateCachedFile_BackfillsSidecar(t *testing.T) {
+	jar := filepath.Join(t.TempDir(), "x.jar")
+	os.WriteFile(jar, []byte(goodBytes), 0644)
+	if err := validateCachedFile(jar, "sha256", goodSHA256); err != nil {
+		t.Fatal(err)
+	}
+	if sidecar, _ := readCacheSidecar(jar); sidecar != goodSHA256 {
+		t.Fatalf("sidecar = %q, want %s", sidecar, goodSHA256)
+	}
+}

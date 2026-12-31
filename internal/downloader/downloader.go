@@ -27,6 +27,9 @@ import (
 // the expected hash after all retries.
 var ErrHashMismatch = errors.New("hash mismatch")
 
+// errUnavailable marks HTTP statuses that retrying the same URL will not fix.
+var errUnavailable = errors.New("unavailable")
+
 type Download struct {
 	URL      string
 	Filename string
@@ -34,15 +37,16 @@ type Download struct {
 	ModName string
 	// IsGitHubAPI indicates the URL is a GitHub API URL that needs special headers
 	IsGitHubAPI bool
-	// MavenFallbackURL is used when a GitHub download fails after retries.
-	MavenFallbackURL string
+	// AnonURL is tried without a token when URL fails. Empty skips it.
+	AnonURL string
+	// MavenFallback looks up a last-resort URL and its sha256 (empty disables
+	// the check). It runs only after the other URLs fail. Nil skips it.
+	MavenFallback func(ctx context.Context) (url, sha256 string, err error)
 	// ExpectedHash is the lowercase hex digest the downloaded bytes must match.
 	// Empty disables validation.
 	ExpectedHash string
 	// HashAlgo selects the algorithm: "sha256", "sha1", "sha512". Empty disables.
 	HashAlgo string
-	// MavenFallbackHash is the expected sha256 for MavenFallbackURL. Empty disables on fallback.
-	MavenFallbackHash string
 	// Disabled writes the on-disk file with a `.disabled` suffix (Prism/MultiMC
 	// disabled-mod convention). The cache entry still uses the clean filename so
 	// it stays shareable with enabled installs.
@@ -103,38 +107,45 @@ func Run(ctx context.Context, downloads []Download, destDir string, concurrency 
 	return results
 }
 
+// downloadFileWithRetry tries dl.URL, then AnonURL, then MavenFallback.
 func downloadFileWithRetry(ctx context.Context, dl Download, destDir, githubToken, cacheDir string) error {
-	lastErr := downloadFileWithRetryURL(ctx, dl, destDir, githubToken, cacheDir)
-	if lastErr == nil {
-		return nil
-	}
-	if dl.MavenFallbackURL == "" {
-		return lastErr
+	err := downloadFileWithRetryURL(ctx, dl, destDir, githubToken, cacheDir, dl.AnonURL != "" || dl.MavenFallback != nil)
+	if err == nil || ctx.Err() != nil {
+		return err
 	}
 
-	fallback := dl
-	fallback.URL = dl.MavenFallbackURL
-	fallback.IsGitHubAPI = false
-	fallback.MavenFallbackURL = ""
-	if dl.MavenFallbackHash != "" {
-		fallback.ExpectedHash = dl.MavenFallbackHash
+	if dl.AnonURL != "" {
+		logging.Debugf("Verbose: download failed for %s (%v); trying without token url=%s\n", dl.Filename, err, dl.AnonURL)
+		anon := dl
+		anon.URL = dl.AnonURL
+		anon.IsGitHubAPI = false
+		anonErr := downloadFileWithRetryURL(ctx, anon, destDir, githubToken, cacheDir, dl.MavenFallback != nil)
+		if anonErr == nil {
+			return nil
+		}
+		err = fmt.Errorf("%w; without token: %w", err, anonErr)
+		if ctx.Err() != nil {
+			return err
+		}
+	}
+
+	if dl.MavenFallback == nil {
+		return err
+	}
+	mavenURL, sha, mavenErr := dl.MavenFallback(ctx)
+	if mavenErr == nil {
+		logging.Debugf("Verbose: github download failed for %s (%v); trying maven fallback url=%s\n", dl.Filename, err, mavenURL)
+		fallback := dl
+		fallback.URL = mavenURL
+		fallback.IsGitHubAPI = false
+		fallback.ExpectedHash = sha
 		fallback.HashAlgo = "sha256"
-	} else {
-		fallback.ExpectedHash = ""
-		fallback.HashAlgo = ""
+		mavenErr = downloadFileWithRetryURL(ctx, fallback, destDir, githubToken, cacheDir, false)
 	}
-	logging.Debugf(
-		"Verbose: github download failed for %s (%v); trying maven fallback url=%s\n",
-		dl.Filename,
-		lastErr,
-		fallback.URL,
-	)
-	fallbackErr := downloadFileWithRetryURL(ctx, fallback, destDir, githubToken, cacheDir)
-	if fallbackErr == nil {
+	if mavenErr == nil {
 		return nil
 	}
-
-	return fmt.Errorf("downloading %s: github failed: %w; maven fallback failed: %v", dl.Filename, lastErr, fallbackErr)
+	return fmt.Errorf("downloading %s: github failed: %w; maven fallback failed: %w", dl.Filename, err, mavenErr)
 }
 
 func retryWithBackoff(ctx context.Context, n int, fn func() error) error {
@@ -155,15 +166,27 @@ func retryWithBackoff(ctx context.Context, n int, fn func() error) error {
 	return lastErr
 }
 
-func downloadFileWithRetryURL(ctx context.Context, dl Download, destDir, githubToken, cacheDir string) error {
+// downloadFileWithRetryURL retries dl.URL. With hasFallback set it gives up at
+// once on statuses that will not change, so the next URL is tried sooner.
+func downloadFileWithRetryURL(ctx context.Context, dl Download, destDir, githubToken, cacheDir string, hasFallback bool) error {
 	attempt := 0
-	return retryWithBackoff(ctx, maxRetries, func() error {
+	var unavailable error
+	err := retryWithBackoff(ctx, maxRetries, func() error {
 		if attempt > 0 {
 			logging.Debugf("Verbose: retrying download %s attempt=%d/%d\n", dl.Filename, attempt+1, maxRetries)
 		}
 		attempt++
-		return downloadFile(ctx, dl, destDir, githubToken, cacheDir)
+		err := downloadFile(ctx, dl, destDir, githubToken, cacheDir)
+		if hasFallback && errors.Is(err, errUnavailable) {
+			unavailable = err
+			return nil
+		}
+		return err
 	})
+	if unavailable != nil {
+		return unavailable
+	}
+	return err
 }
 
 func downloadFile(ctx context.Context, dl Download, destDir, githubToken, cacheDir string) error {
@@ -232,7 +255,11 @@ func downloadFile(ctx context.Context, dl Download, destDir, githubToken, cacheD
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return fmt.Errorf("downloading %s: HTTP %d (%w)", dl.Filename, resp.StatusCode, errUnavailable)
+	default:
 		return fmt.Errorf("downloading %s: HTTP %d", dl.Filename, resp.StatusCode)
 	}
 
@@ -364,57 +391,68 @@ func readCacheSidecar(jarPath string) (string, error) {
 	return strings.ToLower(strings.TrimSpace(string(data))), nil
 }
 
-// fileSHA256 streams path through a sha256 hasher and returns the lowercase hex digest.
-func fileSHA256(path string) (string, error) {
+// fileHash streams path through the given algorithm and returns the lowercase hex digest.
+func fileHash(path, algo string) (string, error) {
+	h, err := newHasher(algo)
+	if err != nil {
+		return "", err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return h.Hex(), nil
 }
 
-// validateCachedFile checks a cached jar for integrity. It prefers the sha256
-// sidecar (jarPath+".sha256") if present; falls back to upstreamAlgo/upstreamExpected
-// if no sidecar; skips validation if neither is available.
+// validateCachedFile checks a cached jar against its sha256 sidecar
+// (jarPath+".sha256") and the upstream hash, using whichever are available.
+// A jar verified upstream that has no sidecar gets one.
 // Returns ErrHashMismatch (wrapped) on mismatch, nil on pass or skip.
 func validateCachedFile(path, upstreamAlgo, upstreamExpected string) error {
-	if sha, err := readCacheSidecar(path); err == nil && sha != "" {
-		got, err := fileSHA256(path)
-		if err != nil {
+	sidecar, err := readCacheSidecar(path)
+	if err != nil {
+		sidecar = ""
+	}
+	hasUpstream := upstreamAlgo != "" && upstreamExpected != ""
+	if sidecar == "" && !hasUpstream {
+		return nil
+	}
+
+	sha, err := fileHash(path, "sha256")
+	if err != nil {
+		return err
+	}
+	if sidecar != "" && sha != sidecar {
+		return fmt.Errorf("cache %s: %w (sidecar got=%s want=%s)", filepath.Base(path), ErrHashMismatch, sha, sidecar)
+	}
+	if !hasUpstream {
+		return nil
+	}
+
+	got := sha
+	if upstreamAlgo != "sha256" {
+		if got, err = fileHash(path, upstreamAlgo); err != nil {
 			return err
 		}
-		if got != sha {
-			return fmt.Errorf("cache %s: %w (sidecar got=%s want=%s)", filepath.Base(path), ErrHashMismatch, got, sha)
-		}
-		return nil
 	}
-	// No sidecar - fall back to upstream hash if known.
-	if upstreamAlgo == "" || upstreamExpected == "" {
-		return nil
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	h, err := newHasher(upstreamAlgo)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(h, f); err != nil {
-		return err
-	}
-	got := h.Hex()
-	want := strings.ToLower(upstreamExpected)
-	if got != want {
+	if want := strings.ToLower(upstreamExpected); got != want {
 		return fmt.Errorf("cache %s: %w (algo=%s got=%s want=%s)", filepath.Base(path), ErrHashMismatch, upstreamAlgo, got, want)
 	}
+	if sidecar == "" {
+		writeCacheSidecar(path, sha)
+	}
 	return nil
+}
+
+// writeCacheSidecar records a cached jar's sha256. Failure is non-fatal.
+func writeCacheSidecar(jarPath, sha string) {
+	if err := os.WriteFile(jarPath+".sha256", []byte(sha+"\n"), 0644); err != nil {
+		logging.Debugf("Verbose: failed to write sidecar for %s: %v\n", filepath.Base(jarPath), err)
+	}
 }
 
 // writeCacheAndHash writes src to cachePath via a .tmp file, validating the
@@ -481,11 +519,7 @@ func writeCacheAndHash(src io.Reader, cachePath, upstreamAlgo, upstreamExpected,
 		return fmt.Errorf("finalizing %s: %w", label, err)
 	}
 
-	// Write sha256 sidecar atomically. Failure is non-fatal.
-	sha256hex := hex.EncodeToString(sha256h.Sum(nil))
-	if werr := os.WriteFile(cachePath+".sha256", []byte(sha256hex+"\n"), 0644); werr != nil {
-		logging.Debugf("Verbose: failed to write sidecar for %s: %v\n", label, werr)
-	}
+	writeCacheSidecar(cachePath, hex.EncodeToString(sha256h.Sum(nil)))
 
 	return nil
 }

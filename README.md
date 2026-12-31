@@ -21,6 +21,7 @@ Always make a full instance backup before first using this program
 - Supports excluded mods and user-defined extra mods
 - Supports named profiles and multi-profile batch updates (`update-all`)
 - Download caching and configurable concurrency
+- Verifies mod downloads and cached jars against the SHA256 in the GTNH mod catalog when it lists one; each cached jar keeps its hash in a `.sha256` file beside it
 - Stamps the installed pack version into config files, server MOTD, and Prism instance name after each update
 - Optional startup self-update check with SHA256-verified `self-update` command
 
@@ -28,7 +29,7 @@ Always make a full instance backup before first using this program
 
 - Go 1.25+ (for building/running from source)
 - Existing GTNH instance directory
-- Network access to GTNH manifests/assets and mod download sources
+- Network access to GTNH manifests (`raw.githubusercontent.com`), the DreamAssemblerXXL mod catalog (`codeload.github.com`), and mod download sources
 - Git (for config updates, skipped if missing)
 - Optional `GITHUB_TOKEN` for private GitHub downloads or higher API limits
 
@@ -310,6 +311,8 @@ Or pass per command:
 ```bash
 gtnh-daily-updater update --github-token your_token_here
 ```
+
+GTNH mods are downloaded from GitHub with the token (if set), then from GitHub without it, then from the GTNH Maven. `github:` extras use the same order for both the release lookup and the download, but never use Maven. The token is only sent to the GitHub API.
 
 ## CurseForge API Key
 
