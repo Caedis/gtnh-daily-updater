@@ -1251,6 +1251,7 @@ func writeCatalog(t *testing.T, w http.ResponseWriter, payload any) {
 				"filename":    version["filename"],
 				"prerelease":  version["prerelease"],
 				"origin": map[string]any{
+					"repo":                 "GTNewHorizons/" + mod["name"].(string),
 					"download_url":         version["download_url"],
 					"browser_download_url": version["browser_download_url"],
 				},

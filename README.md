@@ -16,7 +16,7 @@ Always make a full instance backup before first using this program
 - Updates mods to manifest-pinned versions (`update`)
 - Updates the active language pack on daily clients. Files included in the official translation ZIP replace local copies, including local edits.
 - Checks the release marked Latest in GTNH-Guide-Pack for client guide updates, even when the mods and configs are up to date. Keeps the installed guide if that release targets a different GTNH version. Guide downloads are cached alongside mods.
-- Optional `--latest` mode to use newest non-pre releases when available (Only use if you know what you are doing)
+- Optional `--latest` mode to use newest non-pre releases when available (Only use if you know what you are doing). Mods stay on the source the manifest pins, e.g. the GTNH fork rather than upstream
 - Tracks config files with a local git branch; merges pack updates automatically (pack wins on conflicts)
 - Supports excluded mods and user-defined extra mods
 - Supports named profiles and multi-profile batch updates (`update-all`)

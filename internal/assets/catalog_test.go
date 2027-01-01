@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -85,5 +87,22 @@ func TestParseCatalogRejectsUnknownSchema(t *testing.T) {
 	}))
 	if err == nil {
 		t.Fatal("expected an error for an unknown catalog schema")
+	}
+}
+
+func TestDecodeVersionsSource(t *testing.T) {
+	versions, err := decodeVersions(json.NewDecoder(strings.NewReader(
+		`{"version_tag":"1","origin":{"type":"github","repo":"GTNewHorizons/PlanNH"}}
+{"version_tag":"2","origin":{"type":null,"repo":"GTNewHorizons/PlanNH"}}
+{"version_tag":"3","origin":{"type":"curseforge","project_id":1162488}}
+{"version_tag":"4","origin":{"type":"external"}}
+{"version_tag":"5","origin":null}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"github:gtnewhorizons/plannh", "github:gtnewhorizons/plannh", "curseforge:1162488", "", ""} {
+		if versions[i].Source != want {
+			t.Errorf("version %s source = %q, want %q", versions[i].VersionTag, versions[i].Source, want)
+		}
 	}
 }
