@@ -364,10 +364,7 @@ func downloadMods(ctx context.Context, downloads []downloader.Download, needsDow
 	}
 
 	logging.Infof("Downloading %d mods...\n", len(downloads))
-	results := downloader.Run(ctx, downloads, modsDir, opts.Concurrency, opts.GithubToken, cacheDir, func(p downloader.Progress) {
-		logging.Infof("\r  [%d/%d] mods downloaded", p.Completed, p.Total)
-	})
-	logging.Infoln()
+	results := downloader.Run(ctx, downloads, modsDir, opts.Concurrency, opts.GithubToken, cacheDir, newProgressPrinter())
 
 	var failed []string
 	var hashFailed []string
@@ -379,6 +376,7 @@ func downloadMods(ctx context.Context, downloads []downloader.Download, needsDow
 			}
 		}
 	}
+	logging.Infof("  [%d/%d] mods downloaded\n", len(results)-len(failed), len(results))
 	if len(hashFailed) > 0 {
 		return rollback(fmt.Errorf("hash validation failed after 3 retries for: %s (all download errors: %s)", strings.Join(hashFailed, ", "), strings.Join(failed, "; ")))
 	}

@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/caedis/gtnh-daily-updater/internal/fileutil"
@@ -51,6 +50,9 @@ type Download struct {
 	// disabled-mod convention). The cache entry still uses the clean filename so
 	// it stays shareable with enabled installs.
 	Disabled bool
+
+	// progress is set by Run on its own copy; fallback copies share it.
+	progress *fileProgress
 }
 
 type Result struct {
@@ -58,15 +60,11 @@ type Result struct {
 	Err      error
 }
 
-type Progress struct {
-	Completed int64
-	Total     int64
-}
-
 const maxRetries = 3
 
 // Run downloads files concurrently to destDir with the given concurrency.
-// It calls onProgress after each completed download.
+// It calls onProgress periodically and after each finished file, one call at a
+// time and never after Run returns. A nil onProgress disables reporting.
 // githubToken is used for GitHub API URLs if non-empty.
 // If cacheDir is non-empty, files are cached there and copied to destDir on subsequent runs.
 func Run(ctx context.Context, downloads []Download, destDir string, concurrency int, githubToken, cacheDir string, onProgress func(Progress)) []Result {
@@ -74,8 +72,8 @@ func Run(ctx context.Context, downloads []Download, destDir string, concurrency 
 		concurrency = 6
 	}
 
-	total := int64(len(downloads))
-	var completed atomic.Int64
+	t := &tracker{onProgress: onProgress, total: int64(len(downloads))}
+	stop := t.run()
 
 	results := make([]Result, len(downloads))
 	work := make(chan int, len(downloads))
@@ -92,18 +90,17 @@ func Run(ctx context.Context, downloads []Download, destDir string, concurrency 
 			defer wg.Done()
 			for i := range work {
 				dl := downloads[i]
-				err := downloadFileWithRetry(ctx, dl, destDir, githubToken, cacheDir)
+				tracked := dl
+				tracked.progress = t.start(dl.Filename)
+				err := downloadFileWithRetry(ctx, tracked, destDir, githubToken, cacheDir)
 				results[i] = Result{Download: dl, Err: err}
-
-				n := completed.Add(1)
-				if onProgress != nil {
-					onProgress(Progress{Completed: n, Total: total})
-				}
+				t.finish(tracked.progress, err)
 			}
 		}()
 	}
 
 	wg.Wait()
+	stop()
 	return results
 }
 
@@ -239,6 +236,7 @@ func downloadFile(ctx context.Context, dl Download, destDir, githubToken, cacheD
 	}
 
 	// Download the file
+	dl.progress.reset()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.URL, nil)
 	if err != nil {
 		return fmt.Errorf("creating request for %s: %w", dl.Filename, err)
@@ -263,20 +261,21 @@ func downloadFile(ctx context.Context, dl Download, destDir, githubToken, cacheD
 		return fmt.Errorf("downloading %s: HTTP %d", dl.Filename, resp.StatusCode)
 	}
 
+	body := dl.progress.track(resp.Body, resp.ContentLength)
 	if cacheDir != "" {
 		modCacheDir := filepath.Join(cacheDir, safeModName)
 		if err := os.MkdirAll(modCacheDir, 0755); err != nil {
 			return fmt.Errorf("creating cache dir for %s: %w", dl.ModName, err)
 		}
 		cachePath := filepath.Join(modCacheDir, safeFilename)
-		if err := writeCacheAndHash(resp.Body, cachePath, dl.HashAlgo, dl.ExpectedHash, dl.Filename); err != nil {
+		if err := writeCacheAndHash(body, cachePath, dl.HashAlgo, dl.ExpectedHash, dl.Filename); err != nil {
 			return err
 		}
 		evictOldCacheFiles(modCacheDir, 5)
 		return copyFile(cachePath, destPath)
 	}
 
-	if err := writeAndHash(resp.Body, destPath, dl.HashAlgo, dl.ExpectedHash, dl.Filename); err != nil {
+	if err := writeAndHash(body, destPath, dl.HashAlgo, dl.ExpectedHash, dl.Filename); err != nil {
 		return err
 	}
 	logging.Debugf("Verbose: download complete file=%s\n", dl.Filename)
