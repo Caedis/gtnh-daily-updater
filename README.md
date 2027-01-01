@@ -21,6 +21,7 @@ Always make a full instance backup before first using this program
 - Supports excluded mods and user-defined extra mods
 - Supports named profiles and multi-profile batch updates (`update-all`)
 - Download caching and configurable concurrency
+- Live download progress with the longest-running file, its size, and the total speed; prints one line per file with `--verbose` or when output is not a terminal
 - Verifies mod downloads and cached jars against the SHA256 in the GTNH mod catalog when it lists one; each cached jar keeps its hash in a `.sha256` file beside it
 - Stamps the installed pack version into config files, server MOTD, and Prism instance name after each update
 - Optional startup self-update check with SHA256-verified `self-update` command
