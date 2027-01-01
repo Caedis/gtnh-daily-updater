@@ -103,6 +103,7 @@ func isGitHubDownload(rawURL string, isGitHubAPI bool) bool {
 }
 
 // resolveLatestVersions overrides manifest-pinned versions with the latest available.
+// Mods stay on the source (repo or CurseForge project) their pin comes from.
 // Pass 1 checks the assets DB; Pass 2 checks Maven metadata for GTNH mods to
 // catch versions not yet in the DB; Pass 3 checks GitHub releases when a token
 // is available.
@@ -115,16 +116,7 @@ func resolveLatestVersions(ctx context.Context, db *assets.AssetsDB, changes []d
 		if _, isExtra := extraDownloads[c.Name]; isExtra {
 			continue
 		}
-		var latestVer string
-		var err error
-		if opts.AllowPreRelease {
-			latestVer, err = db.LatestAnyVersion(c.Name)
-		} else {
-			latestVer, err = db.LatestNonPreVersion(c.Name)
-		}
-		if err != nil {
-			continue
-		}
+		latestVer := db.LatestFromPinnedSource(c.Name, c.NewVersion, opts.AllowPreRelease)
 		if latestVer != c.NewVersion {
 			logging.Debugf("Verbose: assets latest override %s %s -> %s\n", c.Name, c.NewVersion, latestVer)
 			changes[i].NewVersion = latestVer
@@ -159,7 +151,8 @@ func resolveLatestVersions(ctx context.Context, db *assets.AssetsDB, changes []d
 		if _, isExtra := extraDownloads[c.Name]; isExtra {
 			continue
 		}
-		if !db.IsGTNH(c.Name) {
+		// Mods pinned to another source must not jump to the GTNH build.
+		if !db.IsGTNH(c.Name) || !db.IsGTNHRelease(c.Name, c.NewVersion) {
 			continue
 		}
 

@@ -30,6 +30,8 @@ type AssetsDB struct {
 	versionFilenameIdx map[string]string // "ModName/version" → filename
 }
 
+const githubSourcePrefix = "github:"
+
 type AssetEntry struct {
 	ID            string         `json:"-"`
 	Name          string         `json:"name"`
@@ -47,6 +49,7 @@ type VersionAsset struct {
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Prerelease         bool   `json:"prerelease"`
 	SHA256             string `json:"sha256"` // empty when the catalog has none
+	Source             string `json:"-"`      // "github:owner/repo" (lowercase), "curseforge:id", or empty when unknown
 }
 
 // Fetch downloads and parses the assets DB from GitHub.
@@ -299,16 +302,43 @@ func (db *AssetsDB) SHA256(modName, version string) string {
 	return ""
 }
 
-// LatestAnyVersion returns the highest version tag for a mod, including pre-releases.
-func (db *AssetsDB) LatestAnyVersion(modName string) (string, error) {
+// versionSource returns where a mod version is hosted, or "" when unknown.
+func (e *AssetEntry) versionSource(version string) string {
+	for _, v := range e.Versions {
+		if v.VersionTag == version {
+			return v.Source
+		}
+	}
+	return ""
+}
+
+// IsGTNHRelease reports whether a mod version comes from a GTNewHorizons GitHub repo.
+func (db *AssetsDB) IsGTNHRelease(modName, version string) bool {
+	entry := db.LookupMod(modName)
+	return entry != nil && strings.HasPrefix(entry.versionSource(version), githubSourcePrefix+"gtnewhorizons/")
+}
+
+// LatestFromPinnedSource returns the highest version hosted at the same source
+// as pinned, and never one below it. Returns pinned when its source is unknown.
+func (db *AssetsDB) LatestFromPinnedSource(modName, pinned string, allowPre bool) string {
 	entry := db.LookupMod(modName)
 	if entry == nil {
-		return "", fmt.Errorf("mod %q not found in assets DB", modName)
+		return pinned
 	}
-	if len(entry.Versions) == 0 {
-		return "", fmt.Errorf("no versions found for mod %q", modName)
+	source := entry.versionSource(pinned)
+	if source == "" {
+		return pinned
 	}
-	return entry.Versions[0].VersionTag, nil
+	// Versions are sorted newest first, so reaching pinned means nothing is newer.
+	for _, v := range entry.Versions {
+		if v.VersionTag == pinned {
+			break
+		}
+		if v.Source == source && (allowPre || !v.Prerelease && !semver.IsPreRelease(v.VersionTag)) {
+			return v.VersionTag
+		}
+	}
+	return pinned
 }
 
 // LatestNonPreVersion returns the latest non-prerelease version tag for a mod,

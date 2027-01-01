@@ -137,6 +137,8 @@ func decodeVersions(dec *json.Decoder) ([]VersionAsset, error) {
 		var row struct {
 			VersionAsset
 			Origin struct {
+				Repo               string `json:"repo"`
+				ProjectID          int    `json:"project_id"`
 				DownloadURL        string `json:"download_url"`
 				BrowserDownloadURL string `json:"browser_download_url"`
 			} `json:"origin"`
@@ -148,6 +150,12 @@ func decodeVersions(dec *json.Decoder) ([]VersionAsset, error) {
 		}
 		row.VersionAsset.DownloadURL = row.Origin.DownloadURL
 		row.VersionAsset.BrowserDownloadURL = row.Origin.BrowserDownloadURL
+		// Keyed on repo/project, not origin.type, which is null on some rows.
+		if row.Origin.Repo != "" {
+			row.VersionAsset.Source = githubSourcePrefix + strings.ToLower(row.Origin.Repo)
+		} else if row.Origin.ProjectID != 0 {
+			row.VersionAsset.Source = fmt.Sprintf("curseforge:%d", row.Origin.ProjectID)
+		}
 		versions = append(versions, row.VersionAsset)
 	}
 }
