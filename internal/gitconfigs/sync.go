@@ -26,15 +26,20 @@ func copyTrackedItemsToRepo(gameDir, repoDir, side string) error {
 	var buffers syncBuffers
 	for _, item := range trackedItems(side) {
 		src, dst := filepath.Join(gameDir, item.Name), filepath.Join(repoDir, item.Name)
-		if err := pool.syncItem(src, dst, item.Name == "journeymap", &buffers); err != nil {
+		stat := os.Lstat
+		if item.IsFile {
+			// Store the contents of a linked servers.json.
+			stat = os.Stat
+		}
+		if err := pool.syncItem(src, dst, item.Name == "journeymap", &buffers, stat); err != nil {
 			return fmt.Errorf("syncing %s to repo: %w", item.Name, err)
 		}
 	}
 	return nil
 }
 
-func (pool syncPool) syncItem(src, dst string, preserveData bool, buffers *syncBuffers) error {
-	from, err := os.Lstat(src)
+func (pool syncPool) syncItem(src, dst string, preserveData bool, buffers *syncBuffers, stat func(string) (os.FileInfo, error)) error {
+	from, err := stat(src)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -68,6 +73,10 @@ func (pool syncPool) syncItem(src, dst string, preserveData bool, buffers *syncB
 		if err != nil || equal {
 			return err
 		}
+	}
+	// A read-only dst cannot be overwritten in place.
+	if err := os.RemoveAll(dst); err != nil {
+		return err
 	}
 	if err := fileutil.CopyFile(src, dst); err != nil {
 		return err
@@ -112,7 +121,7 @@ func (pool syncPool) syncChildren(src, dst string, preserveData bool, buffers *s
 	var firstErr error
 	var once sync.Once
 	run := func(name string, buf *syncBuffers) {
-		err := pool.syncItem(filepath.Join(src, name), filepath.Join(dst, name), false, buf)
+		err := pool.syncItem(filepath.Join(src, name), filepath.Join(dst, name), false, buf, os.Lstat)
 		if err != nil {
 			once.Do(func() { firstErr = err })
 		}

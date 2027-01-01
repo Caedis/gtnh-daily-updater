@@ -106,3 +106,57 @@ func TestParallelSyncNestedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncReadOnlyFileChanged(t *testing.T) {
+	game, repo := t.TempDir(), t.TempDir()
+	src, dst := filepath.Join(game, "config", "foo.cfg"), filepath.Join(repo, "config", "foo.cfg")
+	// Same-size and different-size edits.
+	for _, content := range []string{"old", "new", "longer"} {
+		if err := os.RemoveAll(src); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, src, content)
+		if err := os.Chmod(src, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if err := copyTrackedItemsToRepo(game, repo, "client"); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(dst); err != nil || string(got) != content {
+			t.Fatalf("got %q, want %q: %v", got, content, err)
+		}
+	}
+}
+
+func TestSyncSymlinkedServersJSON(t *testing.T) {
+	game, repo := t.TempDir(), t.TempDir()
+	shared := filepath.Join(t.TempDir(), "shared.json")
+	writeFile(t, shared, "old")
+	if err := os.Symlink(shared, filepath.Join(game, "servers.json")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	dst := filepath.Join(repo, "servers.json")
+	for _, content := range []string{"old", "changed"} {
+		writeFile(t, shared, content)
+		if err := copyTrackedItemsToRepo(game, repo, "client"); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(dst)
+		if err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("servers.json not stored as a regular file: %v", err)
+		}
+		if got, err := os.ReadFile(dst); err != nil || string(got) != content {
+			t.Fatalf("got %q, want %q: %v", got, content, err)
+		}
+	}
+	// A dangling link counts as deleted.
+	if err := os.Remove(shared); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyTrackedItemsToRepo(game, repo, "client"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Fatalf("servers.json should be gone: %v", err)
+	}
+}
