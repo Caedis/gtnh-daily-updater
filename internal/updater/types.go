@@ -55,7 +55,6 @@ type UpdateResult struct {
 	Warnings []error
 	// StampedFiles lists pack files whose version stamp was rewritten.
 	StampedFiles []string
-	Skipped      []string
 	// UpToDate is set when Run exited early because nothing needed doing.
 	// Callers use it to decide whether to print a summary, instead of
 	// re-deriving the condition from the version fields.

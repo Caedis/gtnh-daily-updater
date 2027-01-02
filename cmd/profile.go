@@ -2,10 +2,14 @@ package cmd
 
 import (
 	"bytes"
+	"fmt"
+	"path/filepath"
 
 	"github.com/BurntSushi/toml"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
+	"github.com/caedis/gtnh-daily-updater/internal/manifest"
 	"github.com/caedis/gtnh-daily-updater/internal/profile"
+	"github.com/caedis/gtnh-daily-updater/internal/updater"
 	"github.com/spf13/cobra"
 )
 
@@ -14,61 +18,34 @@ var profileCmd = &cobra.Command{
 	Short: "Manage saved option profiles",
 }
 
-// Flags for profile create
-var (
-	profInstanceDir    *string
-	profSide           *string
-	profMode           *string
-	profConcurrency    *int
-	profLatest         *bool
-	profCacheDir       *string
-	profNoCache        *bool
-	profNoVersionStamp *bool
-	profResourcePacks  *bool
-	profVerbose        *bool
-)
+// Flags of profile create that update does not have.
+var profileSide, profileMode string
 
 var profileCreateCmd = &cobra.Command{
 	Use:   "create <name>",
 	Short: "Create a new profile",
 	Args:  usageArgs(cobra.ExactArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		p := &profile.Profile{}
-
-		if cmd.Flags().Changed("instance-dir") {
-			p.InstanceDir = profInstanceDir
+		if cmd.Flags().Changed("side") && profileSide != "client" && profileSide != "server" {
+			return wrapUsageError(fmt.Errorf("--side must be client or server, not %q", profileSide))
 		}
-		if cmd.Flags().Changed("side") {
-			p.Side = profSide
+		if _, err := manifest.ParseMode(profileMode); err != nil {
+			return wrapUsageError(fmt.Errorf("--mode: %w", err))
 		}
-		if cmd.Flags().Changed("mode") {
-			p.Mode = profMode
-		}
-		if cmd.Flags().Changed("concurrency") {
-			p.Concurrency = profConcurrency
-		}
-		if cmd.Flags().Changed("latest") {
-			p.Latest = profLatest
-		}
-		if cmd.Flags().Changed("cache-dir") {
-			p.CacheDir = profCacheDir
-		}
-		if cmd.Flags().Changed("no-cache") {
-			p.NoCache = profNoCache
-		}
-		if cmd.Flags().Changed("no-version-stamp") {
-			p.NoVersionStamp = profNoVersionStamp
-		}
-		if cmd.Flags().Changed("resource-packs") {
-			p.ResourcePacks = profResourcePacks
-		}
-		if cmd.Flags().Changed("verbose") {
-			p.Verbose = profVerbose
-		}
-		if cmd.Flags().Changed("log-file") {
-			p.LogFile = &logFile
+		// Full paths, as the profile is used from other folders too.
+		for _, name := range pathFlags {
+			if f := cmd.Flags().Lookup(name); f.Changed {
+				abs, err := filepath.Abs(f.Value.String())
+				if err != nil {
+					return err
+				}
+				if err := f.Value.Set(abs); err != nil {
+					return err
+				}
+			}
 		}
 
+		p := profile.FromFlags(cmd.Flags())
 		if err := profile.Save(args[0], p); err != nil {
 			return err
 		}
@@ -129,18 +106,10 @@ var profileDeleteCmd = &cobra.Command{
 }
 
 func init() {
-	// Wire up flags for create. We use local variables so they only apply to
-	// this subcommand and don't collide with the root/update flags.
-	profInstanceDir = profileCreateCmd.Flags().String("instance-dir", "", "Minecraft instance root directory")
-	profSide = profileCreateCmd.Flags().String("side", "", "Install side: client or server")
-	profMode = profileCreateCmd.Flags().String("mode", "", "Pack mode: daily or experimental")
-	profConcurrency = profileCreateCmd.Flags().Int("concurrency", 6, "Number of concurrent downloads")
-	profLatest = profileCreateCmd.Flags().Bool("latest", false, "Use latest non-pre versions")
-	profCacheDir = profileCreateCmd.Flags().String("cache-dir", "", "Cache directory for downloaded mods")
-	profNoCache = profileCreateCmd.Flags().Bool("no-cache", false, "Disable download caching")
-	profNoVersionStamp = profileCreateCmd.Flags().Bool("no-version-stamp", false, "Do not write the pack version into config files, server.properties or instance.cfg")
-	profResourcePacks = profileCreateCmd.Flags().Bool("resource-packs", false, "Also update client resource packs that declare a GTNHLib update source")
-	profVerbose = profileCreateCmd.Flags().Bool("verbose", false, "Enable verbose logging")
+	// Only the flags that were given are saved.
+	addUpdateFlags(profileCreateCmd.Flags(), &updater.Options{})
+	profileCreateCmd.Flags().StringVar(&profileSide, "side", "", "Install side: client or server")
+	profileCreateCmd.Flags().StringVar(&profileMode, "mode", "", "Pack mode: daily or experimental")
 
 	profileCmd.AddCommand(profileCreateCmd, profileListCmd, profileShowCmd, profileDeleteCmd)
 	rootCmd.AddCommand(profileCmd)

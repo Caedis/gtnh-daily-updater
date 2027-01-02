@@ -7,6 +7,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var resourcePackOpts updater.Options
+
 var updateResourcePacksCmdName = "update-resource-packs"
 
 var updateResourcePacksCmd = &cobra.Command{
@@ -14,17 +16,14 @@ var updateResourcePacksCmd = &cobra.Command{
 	Short: "Update only client resource packs that declare a GTNHLib update source",
 	Args:  usageArgs(cobra.NoArgs),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return updater.UpdateResourcePacks(context.Background(), updater.Options{
-			InstanceDir: instanceDir,
-			GithubToken: getGithubToken(),
-			CacheDir:    cacheDir,
-			NoCache:     noCache,
-		})
+		opts := resourcePackOpts
+		opts.InstanceDir = instanceDir
+		opts.GithubToken = getGithubToken()
+		return updater.UpdateResourcePacks(context.Background(), opts)
 	},
 }
 
 func init() {
-	updateResourcePacksCmd.Flags().StringVar(&cacheDir, "cache-dir", "", "Directory for caching downloads (default: OS user cache dir + /gtnh-daily-updater/mods/)")
-	updateResourcePacksCmd.Flags().BoolVar(&noCache, "no-cache", false, "Disable download caching")
+	addCacheFlags(updateResourcePacksCmd.Flags(), &resourcePackOpts)
 	rootCmd.AddCommand(updateResourcePacksCmd)
 }

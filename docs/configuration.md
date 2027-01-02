@@ -27,6 +27,11 @@ Batch update profiles:
 gtnh-daily-updater update-all main-client alt-server
 ```
 
+- A flag given on the command line wins over the profile, which wins over the default
+- Settings in the file are named like the flags; unknown ones are ignored with a warning
+- `profile create` saves paths in full. A relative path written by hand depends on the folder you run the command from
+- With `update-all`, a profile's `log-file` gets the log of that profile's update. The summary goes to the normal log, and `--log-file` puts everything in one file
+
 ## Caching, Downloads, and Logs
 
 - The default mod cache and log directories live under the OS-native user cache directory:

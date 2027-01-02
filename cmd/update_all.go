@@ -2,23 +2,14 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
 	"github.com/caedis/gtnh-daily-updater/internal/profile"
 	"github.com/caedis/gtnh-daily-updater/internal/updater"
 	"github.com/spf13/cobra"
-)
-
-var (
-	dryRunAll         bool
-	forceAll          bool
-	latestAll         bool
-	concurrencyAll    int
-	cacheDirAll       string
-	noCacheAll        bool
-	noVersionStampAll bool
-	resourcePacksAll  bool
+	"github.com/spf13/pflag"
 )
 
 var updateAllCmdName = "update-all"
@@ -28,135 +19,22 @@ var updateAllCmd = &cobra.Command{
 	Short: "Update multiple profiles sequentially, fetching each manifest mode and assets DB once",
 	Args:  usageArgs(cobra.MinimumNArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		ctx := context.Background()
-		sharedByMode := make(map[string]*updater.SharedData)
-
 		type profileResult struct {
 			name   string
 			result *updater.UpdateResult
 			err    error
 		}
-		results := make([]profileResult, 0, len(args))
-
+		var results []profileResult
 		var firstErr error
+		sharedByMode := make(map[string]*updater.SharedData)
 		for _, name := range args {
-			p, err := profile.Load(name)
-			if err != nil {
-				results = append(results, profileResult{name: name, err: err})
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-			if p.InstanceDir == nil {
-				err := fmt.Errorf("profile %q has no instance-dir set", name)
-				results = append(results, profileResult{name: name, err: err})
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-
-			// Build options: CLI-flag-wins over profile values.
-			opts := updater.Options{
-				InstanceDir:   *p.InstanceDir,
-				GithubToken:   getGithubToken(),
-				CurseForgeKey: getCurseForgeKey(),
-			}
-
-			mode, modeErr := updater.DetectMode(*p.InstanceDir)
-			if modeErr == nil {
-				shared, ok := sharedByMode[mode]
-				if !ok {
-					logging.Infof("Fetching %s manifest and assets database (shared)...\n", mode)
-					shared, err = updater.FetchSharedData(ctx, mode)
-					if err != nil {
-						results = append(results, profileResult{name: name, err: err})
-						if firstErr == nil {
-							firstErr = err
-						}
-						continue
-					}
-					sharedByMode[mode] = shared
-				}
-				opts.Shared = shared
-			}
-
-			if cmd.Flags().Changed("dry-run") {
-				opts.DryRun = dryRunAll
-			}
-			if cmd.Flags().Changed("force") {
-				opts.Force = forceAll
-			}
-			if cmd.Flags().Changed("latest") {
-				opts.Latest = latestAll
-			} else if p.Latest != nil {
-				opts.Latest = *p.Latest
-			}
-			if cmd.Flags().Changed("concurrency") {
-				opts.Concurrency = concurrencyAll
-			} else if p.Concurrency != nil {
-				opts.Concurrency = *p.Concurrency
-			}
-			if cmd.Flags().Changed("cache-dir") {
-				opts.CacheDir = cacheDirAll
-			} else if p.CacheDir != nil {
-				opts.CacheDir = *p.CacheDir
-			}
-			if cmd.Flags().Changed("no-cache") {
-				opts.NoCache = noCacheAll
-			} else if p.NoCache != nil {
-				opts.NoCache = *p.NoCache
-			}
-			if cmd.Flags().Changed("no-version-stamp") {
-				opts.NoVersionStamp = noVersionStampAll
-			} else if p.NoVersionStamp != nil {
-				opts.NoVersionStamp = *p.NoVersionStamp
-			}
-			if cmd.Flags().Changed("resource-packs") {
-				opts.ResourcePacks = resourcePacksAll
-			} else if p.ResourcePacks != nil {
-				opts.ResourcePacks = *p.ResourcePacks
-			}
-
-			// Per-profile verbose setting; CLI wins.
-			profileVerbose := verbose
-			if p.Verbose != nil && !cmd.Flags().Changed("verbose") {
-				profileVerbose = *p.Verbose
-			}
-			logging.SetVerbose(profileVerbose)
-
-			logging.Infof("\n=== Profile %q (%s) ===\n", name, *p.InstanceDir)
-
-			res, runErr := updater.Run(ctx, opts)
-			results = append(results, profileResult{name: name, result: res, err: runErr})
-			if runErr != nil {
-				logging.Infof("  Error: %v\n", runErr)
-				if firstErr == nil {
-					firstErr = runErr
-				}
-				continue
-			}
-
-			if dryRunAll || res.UpToDate {
-				continue
-			}
-
-			logging.Infof("\nUpdate complete: %s\n", versionTransition(res.OldVersion, res.NewVersion))
-			logging.Infof("  Mods: %d added, %d removed, %d updated, %d unchanged\n",
-				res.Added, res.Removed, res.Updated, res.Unchanged)
-			if res.ConfigUpdated {
-				logging.Infof("  Pack configs: %s → %s\n", res.OldConfigVersion, res.NewConfigVersion)
-			}
-			if len(res.StampedFiles) > 0 {
-				logging.Infof("  Version stamped into %d file(s)\n", len(res.StampedFiles))
-			}
-			if len(res.Skipped) > 0 {
-				logging.Infof("  Skipped: %s\n", joinSkipped(res.Skipped))
+			result, err := updateProfile(context.Background(), cmd.Flags(), name, sharedByMode)
+			results = append(results, profileResult{name, result, err})
+			if firstErr == nil {
+				firstErr = err
 			}
 		}
 
-		// Overall summary table.
 		logging.Infoln("\n=== Summary ===")
 		for _, r := range results {
 			if r.err != nil {
@@ -175,14 +53,52 @@ var updateAllCmd = &cobra.Command{
 	},
 }
 
+// updateProfile updates the instance of one profile. sharedByMode keeps fetched
+// data for the next profiles.
+func updateProfile(ctx context.Context, cli *pflag.FlagSet, name string, sharedByMode map[string]*updater.SharedData) (result *updater.UpdateResult, err error) {
+	p, err := profile.Load(name)
+	if err != nil {
+		return nil, err
+	}
+	if p.InstanceDir == nil {
+		return nil, fmt.Errorf("profile %q has no instance-dir set", name)
+	}
+	run, err := newProfileRun(cli, p)
+	if err != nil {
+		return nil, fmt.Errorf("profile %q: %w", name, err)
+	}
+
+	if mode, err := updater.DetectMode(*p.InstanceDir); err == nil {
+		if sharedByMode[mode] == nil {
+			logging.Infof("Fetching %s manifest and assets database (shared)...\n", mode)
+			if sharedByMode[mode], err = updater.FetchSharedData(ctx, mode); err != nil {
+				return nil, err
+			}
+		}
+		run.opts.Shared = sharedByMode[mode]
+	}
+
+	logging.SetVerbose(run.verbose)
+	defer logging.SetVerbose(verbose)
+	if run.logFile != "" {
+		if err := logging.SetOutputFile(run.logFile); err != nil {
+			return nil, errors.Join(fmt.Errorf("opening log file %q: %w", run.logFile, err), logging.SetOutputFile(logFile))
+		}
+		defer func() { err = errors.Join(err, logging.SetOutputFile(logFile)) }()
+	}
+
+	logging.Infof("\n=== Profile %q (%s) ===\n", name, *p.InstanceDir)
+	result, err = updater.Run(ctx, run.opts)
+	if err != nil {
+		logging.Infof("  Error: %v\n", err)
+		return nil, err
+	}
+	printResult(result, run.opts.DryRun)
+	return result, nil
+}
+
 func init() {
-	updateAllCmd.Flags().BoolVar(&dryRunAll, "dry-run", false, "Show what would change without modifying anything")
-	updateAllCmd.Flags().BoolVar(&forceAll, "force", false, "Force update even if already up to date")
-	updateAllCmd.Flags().BoolVar(&latestAll, "latest", false, "Use latest non-pre versions for all mods instead of manifest-pinned versions")
-	updateAllCmd.Flags().IntVar(&concurrencyAll, "concurrency", 6, "Number of concurrent downloads")
-	updateAllCmd.Flags().StringVar(&cacheDirAll, "cache-dir", "", "Directory for caching downloaded mods (default: OS user cache dir + /gtnh-daily-updater/mods/)")
-	updateAllCmd.Flags().BoolVar(&noCacheAll, "no-cache", false, "Disable download caching")
-	updateAllCmd.Flags().BoolVar(&resourcePacksAll, "resource-packs", false, "Also update client resource packs that declare a GTNHLib update source")
-	updateAllCmd.Flags().BoolVar(&noVersionStampAll, "no-version-stamp", false, "Do not write the pack version into config files, server.properties or instance.cfg")
+	// The values are read per profile by newProfileRun.
+	addRunFlags(updateAllCmd.Flags(), &updater.Options{})
 	rootCmd.AddCommand(updateAllCmd)
 }

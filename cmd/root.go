@@ -17,6 +17,7 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/profile"
 	"github.com/caedis/gtnh-daily-updater/internal/selfupdate"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var version = "dev"
@@ -40,51 +41,27 @@ var rootCmd = &cobra.Command{
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if cmd.Name() == updateAllCmdName && profileName != "" {
+			return wrapUsageError(fmt.Errorf("--profile does not work with %s, pass profile names as arguments", updateAllCmdName))
+		}
+
 		// Apply profile defaults for flags not explicitly set by the user.
 		if profileName != "" {
 			p, err := profile.Load(profileName)
 			if err != nil {
 				return err
 			}
-			if p.InstanceDir != nil && !cmd.Flags().Changed("instance-dir") {
-				instanceDir = *p.InstanceDir
-			}
-			if p.Side != nil && !cmd.Flags().Changed("side") {
-				installSide = *p.Side
-			}
-			if p.Mode != nil && !cmd.Flags().Changed("mode") {
-				mode = *p.Mode
-			}
-			if p.Concurrency != nil && !cmd.Flags().Changed("concurrency") {
-				concurrency = *p.Concurrency
-			}
-			if p.Latest != nil && !cmd.Flags().Changed("latest") {
-				latest = *p.Latest
-			}
-			if p.CacheDir != nil && !cmd.Flags().Changed("cache-dir") {
-				cacheDir = *p.CacheDir
-			}
-			if p.NoCache != nil && !cmd.Flags().Changed("no-cache") {
-				noCache = *p.NoCache
-			}
-			if p.NoVersionStamp != nil && !cmd.Flags().Changed("no-version-stamp") {
-				noVersionStamp = *p.NoVersionStamp
-			}
-			if p.ResourcePacks != nil && !cmd.Flags().Changed("resource-packs") {
-				resourcePacks = *p.ResourcePacks
-			}
-			if p.Verbose != nil && !cmd.Flags().Changed("verbose") {
-				verbose = *p.Verbose
-			}
-			if p.LogFile != nil && !cmd.Flags().Changed("log-file") {
-				logFile = *p.LogFile
+			if err := p.Apply(cmd.Flags()); err != nil {
+				return fmt.Errorf("profile %q: %w", profileName, err)
 			}
 		}
 
 		// Expand a leading "~" in path flags; a quoted "~/..." argument is
 		// never expanded by the shell and would otherwise be treated as a
 		// literal directory name relative to the working directory.
-		expandFlagPaths()
+		if err := expandFlagPaths(cmd.Flags()); err != nil {
+			return err
+		}
 
 		if logFile == "" {
 			if logsDir, err := paths.LogsDir(); err == nil {
@@ -166,14 +143,21 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&logFile, "log-file", "", "Write command output to a log file")
 }
 
-// expandFlagPaths expands a leading "~" in the path-valued global flags to the
+// pathFlags are the flags that hold a path.
+var pathFlags = []string{"instance-dir", "log-file", "cache-dir"}
+
+// expandFlagPaths expands a leading "~" in the path-valued flags to the
 // user's home directory. Shells only expand an unquoted "~", so a quoted
 // argument like "~/.local/share" reaches the program literally.
-func expandFlagPaths() {
-	instanceDir = paths.ExpandTilde(instanceDir)
-	logFile = paths.ExpandTilde(logFile)
-	cacheDir = paths.ExpandTilde(cacheDir)
-	cacheDirAll = paths.ExpandTilde(cacheDirAll)
+func expandFlagPaths(fs *pflag.FlagSet) error {
+	for _, name := range pathFlags {
+		if f := fs.Lookup(name); f != nil {
+			if err := f.Value.Set(paths.ExpandTilde(f.Value.String())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func getGithubToken() string {

@@ -9,11 +9,12 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/caedis/gtnh-daily-updater/internal/logging"
 	"github.com/caedis/gtnh-daily-updater/internal/paths"
 )
 
 // Profile holds saveable CLI options. All fields are pointers so we can
-// distinguish "not set" from zero values.
+// distinguish "not set" from zero values. Each setting is named like its flag.
 type Profile struct {
 	InstanceDir    *string `toml:"instance-dir,omitempty"`
 	Side           *string `toml:"side,omitempty"`
@@ -41,8 +42,12 @@ func Dir() string {
 func Load(name string) (*Profile, error) {
 	path := filepath.Join(Dir(), name+".toml")
 	var p Profile
-	if _, err := toml.DecodeFile(path, &p); err != nil {
+	meta, err := toml.DecodeFile(path, &p)
+	if err != nil {
 		return nil, fmt.Errorf("loading profile %q: %w", name, err)
+	}
+	for _, key := range meta.Undecoded() {
+		logging.Infof("  Warning: unknown setting %q in %s is ignored\n", key, path)
 	}
 
 	// Backward-compatibility migration:

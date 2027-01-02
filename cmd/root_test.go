@@ -6,33 +6,24 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 func TestExpandFlagPaths(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
-	instanceDir = "~/.local/share/instances/foo"
-	logFile = "~/logs/run.log"
-	cacheDir = "~/cache"
-	cacheDirAll = ".local/relative"
-	t.Cleanup(func() {
-		instanceDir, logFile, cacheDir, cacheDirAll = ".", "", "", ""
-	})
-
-	expandFlagPaths()
-
-	if want := filepath.Join(home, ".local", "share", "instances", "foo"); instanceDir != want {
-		t.Errorf("instanceDir = %q, want %q", instanceDir, want)
+	fs := pflag.NewFlagSet("", pflag.ContinueOnError)
+	instance := fs.String("instance-dir", "~/.local/share/instances/foo", "")
+	cache := fs.String("cache-dir", ".local/relative", "") // and no log-file flag
+	if err := expandFlagPaths(fs); err != nil {
+		t.Fatal(err)
 	}
-	if want := filepath.Join(home, "logs", "run.log"); logFile != want {
-		t.Errorf("logFile = %q, want %q", logFile, want)
+	if want := filepath.Join(home, ".local", "share", "instances", "foo"); *instance != want {
+		t.Errorf("instance-dir = %q, want %q", *instance, want)
 	}
-	if want := filepath.Join(home, "cache"); cacheDir != want {
-		t.Errorf("cacheDir = %q, want %q", cacheDir, want)
-	}
-	if cacheDirAll != ".local/relative" {
-		t.Errorf("cacheDirAll = %q, want unchanged relative path", cacheDirAll)
+	if *cache != ".local/relative" {
+		t.Errorf("cache-dir = %q, want unchanged relative path", *cache)
 	}
 }
 
