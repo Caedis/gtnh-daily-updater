@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strconv"
-	"strings"
 )
 
 // GTNHGameVersion is the Minecraft version GTNH targets.
@@ -58,58 +56,6 @@ type filesResponse struct {
 
 type downloadURLResponse struct {
 	Data string `json:"data"`
-}
-
-// ParseChannel maps a release-channel name to the maximum CurseForge releaseType
-// it permits (1=Release, 2=Beta, 3=Alpha). Empty defaults to release. Unknown
-// names error.
-func ParseChannel(s string) (int, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "release":
-		return 1, nil
-	case "beta":
-		return 2, nil
-	case "alpha":
-		return 3, nil
-	default:
-		return 0, fmt.Errorf("invalid CurseForge channel %q: must be release, beta, or alpha", s)
-	}
-}
-
-// ParseSource parses the part of a curseforge source after the "curseforge:" prefix.
-// Accepted formats:
-//   - "12345"            project ID, latest release-channel file
-//   - "12345@beta"       project ID, latest file in the given channel
-//   - "12345/67890"      project ID + file ID, that specific file
-//
-// A "@channel" suffix cannot be combined with a pinned file ID. Returns
-// projectID, fileID (0 if not specified), channel ("" when none given), and an error.
-func ParseSource(s string) (projectID, fileID int, channel string, err error) {
-	rest, chanPart, hasChannel := strings.Cut(s, "@")
-	if hasChannel {
-		if _, cerr := ParseChannel(chanPart); cerr != nil {
-			return 0, 0, "", cerr
-		}
-	}
-	if projStr, fileStr, hasFile := strings.Cut(rest, "/"); hasFile {
-		if hasChannel {
-			return 0, 0, "", fmt.Errorf("channel %q cannot be combined with a pinned file ID", chanPart)
-		}
-		projectID, err = strconv.Atoi(projStr)
-		if err != nil || projectID <= 0 {
-			return 0, 0, "", fmt.Errorf("invalid CurseForge project ID %q: must be a positive integer", projStr)
-		}
-		fileID, err = strconv.Atoi(fileStr)
-		if err != nil || fileID <= 0 {
-			return 0, 0, "", fmt.Errorf("invalid CurseForge file ID %q: must be a positive integer", fileStr)
-		}
-		return projectID, fileID, "", nil
-	}
-	projectID, err = strconv.Atoi(rest)
-	if err != nil || projectID <= 0 {
-		return 0, 0, "", fmt.Errorf("invalid CurseForge project ID %q: must be a positive integer", rest)
-	}
-	return projectID, 0, chanPart, nil
 }
 
 // FetchLatestFile returns the latest release file for a CurseForge project.
@@ -214,12 +160,6 @@ func ResolveDownloadURL(ctx context.Context, projectID int, file File, apiKey st
 		return "", fmt.Errorf("CurseForge returned empty download URL for file %d", file.ID)
 	}
 	return result.Data, nil
-}
-
-// FileVersion returns a stable version string for a CurseForge file.
-// The file ID is used since it is unique and monotonically increasing.
-func FileVersion(file File) string {
-	return strconv.Itoa(file.ID)
 }
 
 func newRequest(ctx context.Context, endpoint, apiKey string) (*http.Request, error) {

@@ -248,60 +248,6 @@ func (db *AssetsDB) LatestVersion(modName string) (string, error) {
 	return "", fmt.Errorf("no stable version found for mod %q", modName)
 }
 
-// ResolveDownload finds the download URL and filename for a mod at a specific version.
-// Returns the download URL, filename, and whether it's a GitHub API URL (needs auth for private repos).
-func (db *AssetsDB) ResolveDownload(modName, version string) (url, filename string, isGitHubAPI bool, err error) {
-	entry := db.LookupMod(modName)
-	if entry == nil {
-		return "", "", false, fmt.Errorf("mod %q not found in assets DB", modName)
-	}
-
-	for _, v := range entry.Versions {
-		if v.VersionTag == version {
-			dl := v.DownloadURL
-			isAPI := strings.HasPrefix(dl, "https://api.github.com/")
-
-			if isAPI {
-				// Prefer browser_download_url for public repos (no auth needed)
-				return v.BrowserDownloadURL, v.Filename, true, nil
-			}
-			return dl, v.Filename, false, nil
-		}
-	}
-
-	return "", "", false, fmt.Errorf("version %q not found for mod %q", version, modName)
-}
-
-// ResolveDownloadWithAuth returns the GitHub API URL for authenticated download.
-func (db *AssetsDB) ResolveDownloadWithAuth(modName, version string) (apiURL, filename string, err error) {
-	entry := db.LookupMod(modName)
-	if entry == nil {
-		return "", "", fmt.Errorf("mod %q not found in assets DB", modName)
-	}
-
-	for _, v := range entry.Versions {
-		if v.VersionTag == version {
-			return v.DownloadURL, v.Filename, nil
-		}
-	}
-
-	return "", "", fmt.Errorf("version %q not found for mod %q", version, modName)
-}
-
-// SHA256 returns the catalog's hash for a mod version, or "" when unknown.
-func (db *AssetsDB) SHA256(modName, version string) string {
-	entry := db.LookupMod(modName)
-	if entry == nil {
-		return ""
-	}
-	for _, v := range entry.Versions {
-		if v.VersionTag == version {
-			return v.SHA256
-		}
-	}
-	return ""
-}
-
 // versionSource returns where a mod version is hosted, or "" when unknown.
 func (e *AssetEntry) versionSource(version string) string {
 	for _, v := range e.Versions {

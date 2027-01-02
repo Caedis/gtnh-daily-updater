@@ -71,12 +71,9 @@ func TestParseCatalog(t *testing.T) {
 	if v, err := db.LatestVersion("Angelica"); err != nil || v != "2.2.62" {
 		t.Errorf("LatestVersion = %q, %v", v, err)
 	}
-	if a, b := db.SHA256("Angelica", "2.2.61"), db.SHA256("Angelica", "2.2.62"); a != "abc123" || b != "" {
-		t.Errorf("SHA256 = %q, %q", a, b)
-	}
-	url, file, isAPI, err := db.ResolveDownload("Angelica", "2.2.61")
-	if err != nil || url != "https://github.com/x" || file != "a61.jar" || !isAPI {
-		t.Errorf("ResolveDownload = %q, %q, %t, %v", url, file, isAPI, err)
+	dl, err := db.Download(t.Context(), "Angelica", "2.2.61", "")
+	if err != nil || dl.URL != "https://github.com/x" || dl.Filename != "a61.jar" || dl.IsGitHubAPI || dl.ExpectedHash != "abc123" {
+		t.Errorf("Download = %+v, %v", dl, err)
 	}
 }
 

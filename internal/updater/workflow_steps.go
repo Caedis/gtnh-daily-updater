@@ -12,6 +12,7 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/config"
 	"github.com/caedis/gtnh-daily-updater/internal/diff"
 	"github.com/caedis/gtnh-daily-updater/internal/downloader"
+	"github.com/caedis/gtnh-daily-updater/internal/extras"
 	"github.com/caedis/gtnh-daily-updater/internal/gitconfigs"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
 	"github.com/caedis/gtnh-daily-updater/internal/manifest"
@@ -184,38 +185,47 @@ func refreshTrackedMods(state *config.LocalState, db *assets.AssetsDB, m *manife
 	return nil
 }
 
-func resolveConfiguredExtras(ctx context.Context, state *config.LocalState, db *assets.AssetsDB, opts Options) (map[string]diff.ResolvedExtraMod, map[string]resolvedExtra, error) {
-	resolvedExtras := make(map[string]diff.ResolvedExtraMod)
-	extraDownloads := make(map[string]resolvedExtra)
-
+// resolveConfiguredExtras looks up the version and download of each extra mod.
+// An installed extra that cannot be looked up stays at its version.
+func resolveConfiguredExtras(ctx context.Context, state *config.LocalState, db *assets.AssetsDB, opts Options) (map[string]diff.ResolvedExtraMod, map[string]downloader.Download, error) {
+	resolved := make(map[string]diff.ResolvedExtraMod)
+	downloads := make(map[string]downloader.Download)
 	if len(state.ExtraMods) == 0 {
-		return resolvedExtras, extraDownloads, nil
+		return resolved, downloads, nil
 	}
 
 	logging.Infof("Resolving %d extra mod(s)...\n", len(state.ExtraMods))
-	var unresolvedExtras []string
+	lookup := extras.Lookup{DB: db, GithubToken: opts.GithubToken, CurseForgeKey: opts.CurseForgeKey, Latest: opts.Latest}
+	var failed []string
 	for _, name := range slices.Sorted(maps.Keys(state.ExtraMods)) {
 		spec := state.ExtraMods[name]
-		logging.Debugf("Verbose: resolving extra mod %s source=%q version=%q side=%q\n", name, spec.Source, spec.Version, spec.Side)
-		resolved, dlInfo, err := resolveExtraMod(ctx, name, spec, db, opts.GithubToken, opts.CurseForgeKey, opts.Latest)
+		mod, err := extras.Find(ctx, name, spec, lookup)
 		if err != nil {
-			unresolvedExtras = append(unresolvedExtras, fmt.Sprintf("%s (%v)", name, err))
-			logging.Debugf("Verbose: failed resolving extra mod %s: %v\n", name, err)
-			continue
+			// Stale jars have no version.
+			installed := state.Mods[name].Version
+			if installed == "" {
+				failed = append(failed, fmt.Sprintf("%s (%v)", name, err))
+				continue
+			}
+			logging.Infof("  Warning: extra mod %s stays at %s, looking it up failed: %v\n", name, installed, err)
+			mod = extras.Mod{Version: installed}
 		}
-		resolvedExtras[name] = resolved
-		extraDownloads[name] = dlInfo
-		logging.Debugf("Verbose: resolved extra mod %s version=%s filename=%s github-api=%t\n", name, resolved.Version, dlInfo.Filename, dlInfo.IsGitHubAPI)
+		side := spec.Side
+		if side == "" {
+			side = "BOTH"
+		}
+		resolved[name] = diff.ResolvedExtraMod{Version: mod.Version, Side: side}
+		// Kept extras are listed too, so --latest leaves them alone.
+		downloads[name] = mod.Download
 	}
-	if len(unresolvedExtras) > 0 {
-		return nil, nil, fmt.Errorf("failed to resolve extra mods: %s", strings.Join(unresolvedExtras, "; "))
+	if len(failed) > 0 {
+		return nil, nil, fmt.Errorf("failed to resolve extra mods: %s", strings.Join(failed, "; "))
 	}
-
-	return resolvedExtras, extraDownloads, nil
+	return resolved, downloads, nil
 }
 
 // resolveDownloadsForChanges returns the download of each added or updated mod by name.
-func resolveDownloadsForChanges(ctx context.Context, changes []diff.ModChange, db *assets.AssetsDB, opts Options, extraDownloads, latestDownloads map[string]resolvedExtra) (map[string]downloader.Download, error) {
+func resolveDownloadsForChanges(ctx context.Context, changes []diff.ModChange, db *assets.AssetsDB, opts Options, extraDownloads, latestDownloads map[string]downloader.Download) (map[string]downloader.Download, error) {
 	downloads := make(map[string]downloader.Download)
 	var unresolved []string
 
@@ -223,9 +233,9 @@ func resolveDownloadsForChanges(ctx context.Context, changes []diff.ModChange, d
 		if c.Type != diff.Added && c.Type != diff.Updated {
 			continue
 		}
-		dl, ok := resolveModDownload(ctx, db, c.Name, c.NewVersion, opts.GithubToken, extraDownloads, latestDownloads)
-		if !ok {
-			unresolved = append(unresolved, c.Name)
+		dl, err := resolveModDownload(ctx, db, c.Name, c.NewVersion, opts.GithubToken, extraDownloads, latestDownloads)
+		if err != nil {
+			unresolved = append(unresolved, fmt.Sprintf("%s (%v)", c.Name, err))
 			continue
 		}
 		downloads[c.Name] = dl

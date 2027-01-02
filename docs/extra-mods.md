@@ -28,18 +28,33 @@ gtnh-daily-updater extra add SomeMod --source github:Owner/Repo
 | `modrinth:slug-or-id/versionID` | Modrinth, pinned version |
 | `https://example.com/CustomMod.jar` | Direct URL |
 
+`extra add` looks the mod up before saving it and shows the version and file it found. CurseForge sources can only be checked with an API key; without one they are saved unchecked. Direct URLs are not downloaded until the next `update`.
+
+If an installed extra cannot be looked up during `update`, e.g. because the site is down, it stays at its version and a warning is shown. An extra that is not installed yet stops the update.
+
 CurseForge sources need an [API key](configuration.md#curseforge-api-key). Modrinth does not, but has a rate limit of 300 requests per minute per IP.
 
 ### Replacing a Manifest Mod
 
 A same-name extra overrides the manifest entry, so there is no need to `exclude` the original version first. This is the supported way to swap, for example, the manifest's `journeymap-fairplay` for the unlimited build from the same release.
 
+### Pinning a Version
+
+| Source | Pin with |
+| --- | --- |
+| GTNH assets DB | `--version 1.2.3` |
+| `github:` | `--version <release tag>` |
+| `curseforge:` | the file ID in the source, `curseforge:12345/67890` |
+| `modrinth:` | the version ID in the source, `modrinth:slug/versionID` |
+
+Pinned extras stay at their version, also with `update --latest`. For a direct URL, `--version` is only a label: change it to download the file again.
+
 ### Release Channels
 
 CurseForge and Modrinth "latest" sources default to the release channel. Append `@beta` or `@alpha` to opt into less stable channels. A channel is cumulative, so `@beta` still picks a newer release over an older beta:
 
 ```bash
-gtnh-daily-updater extra add jei --source curseforge:238222@beta
+gtnh-daily-updater extra add journeymap --source curseforge:32274@beta
 gtnh-daily-updater extra add journeymap --source modrinth:journeymap@alpha
 ```
 

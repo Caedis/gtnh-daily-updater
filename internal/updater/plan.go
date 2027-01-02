@@ -7,6 +7,7 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/assets"
 	"github.com/caedis/gtnh-daily-updater/internal/config"
 	"github.com/caedis/gtnh-daily-updater/internal/diff"
+	"github.com/caedis/gtnh-daily-updater/internal/downloader"
 	"github.com/caedis/gtnh-daily-updater/internal/github"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
 	"github.com/caedis/gtnh-daily-updater/internal/manifest"
@@ -21,8 +22,8 @@ type updatePlan struct {
 	mode     string
 
 	changes         []diff.ModChange
-	extraDownloads  map[string]resolvedExtra
-	latestDownloads map[string]resolvedExtra
+	extraDownloads  map[string]downloader.Download
+	latestDownloads map[string]downloader.Download
 
 	oldConfigVersion string
 	configVersion    string
@@ -62,7 +63,7 @@ func planUpdate(ctx context.Context, state *config.LocalState, opts Options) (*u
 		mode:             mode,
 		changes:          diff.Compute(state, m, &diff.ComputeOptions{ExcludeMods: state.ExcludeMods, ExtraMods: resolvedExtras}),
 		extraDownloads:   extraDownloads,
-		latestDownloads:  make(map[string]resolvedExtra),
+		latestDownloads:  make(map[string]downloader.Download),
 		oldConfigVersion: state.ConfigVersion,
 		configVersion:    m.Config,
 	}

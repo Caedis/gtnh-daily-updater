@@ -64,14 +64,3 @@ type UpdateResult struct {
 	// re-deriving the condition from the version fields.
 	UpToDate bool
 }
-
-// resolvedExtra holds download info for an extra mod resolved before download.
-type resolvedExtra struct {
-	URL          string
-	AnonURL      string // tried without a token if URL fails
-	Filename     string
-	IsGitHubAPI  bool
-	ExpectedHash string
-	HashAlgo     string
-	NoMaven      bool // set for github: extras, whose jar may not be GTNH's
-}

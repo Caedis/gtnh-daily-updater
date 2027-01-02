@@ -61,21 +61,6 @@ type Version struct {
 	Files         []File   `json:"files"`
 }
 
-// ParseChannel maps a release-channel name to the maximum version-type rank it
-// permits (release=1, beta=2, alpha=3). Empty defaults to release. Unknown names error.
-func ParseChannel(s string) (int, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "release":
-		return 1, nil
-	case "beta":
-		return 2, nil
-	case "alpha":
-		return 3, nil
-	default:
-		return 0, fmt.Errorf("invalid Modrinth channel %q: must be release, beta, or alpha", s)
-	}
-}
-
 // versionTypeRank maps a Modrinth version_type to a stability rank. Unknown types
 // return 0 so they are excluded from channel filtering.
 func versionTypeRank(t string) int {
@@ -89,39 +74,6 @@ func versionTypeRank(t string) int {
 	default:
 		return 0
 	}
-}
-
-// ParseSource parses the part of a modrinth source after the "modrinth:" prefix.
-// Accepted formats:
-//   - "slug-or-id"            latest matching version, release channel
-//   - "slug-or-id@beta"       latest matching version in the given channel
-//   - "slug-or-id/versionID"  that specific version
-//
-// A "@channel" suffix cannot be combined with a pinned version ID.
-func ParseSource(s string) (project, versionID, channel string, err error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "", "", "", fmt.Errorf("empty Modrinth source")
-	}
-	rest, chanPart, hasChannel := strings.Cut(s, "@")
-	if hasChannel {
-		if _, cerr := ParseChannel(chanPart); cerr != nil {
-			return "", "", "", cerr
-		}
-	}
-	if proj, ver, hasVer := strings.Cut(rest, "/"); hasVer {
-		if proj == "" || ver == "" {
-			return "", "", "", fmt.Errorf("invalid Modrinth source %q: expected slug[/versionID]", s)
-		}
-		if hasChannel {
-			return "", "", "", fmt.Errorf("channel %q cannot be combined with a pinned version ID", chanPart)
-		}
-		return proj, ver, "", nil
-	}
-	if rest == "" {
-		return "", "", "", fmt.Errorf("invalid Modrinth source %q: expected slug[/versionID]", s)
-	}
-	return rest, "", chanPart, nil
 }
 
 // FetchLatestVersion returns the newest version of a Modrinth project that

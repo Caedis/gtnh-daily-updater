@@ -9,6 +9,7 @@ import (
 
 	"github.com/caedis/gtnh-daily-updater/internal/assets"
 	"github.com/caedis/gtnh-daily-updater/internal/diff"
+	"github.com/caedis/gtnh-daily-updater/internal/downloader"
 	"github.com/caedis/gtnh-daily-updater/internal/github"
 	"github.com/caedis/gtnh-daily-updater/internal/maven"
 )
@@ -55,7 +56,7 @@ func TestResolveLatestVersionsStaysOnPinnedSource(t *testing.T) {
 			db := &assets.AssetsDB{Mods: []assets.AssetEntry{{Name: "Mod", Versions: tt.versions}}}
 			db.BuildIndex()
 			changes := []diff.ModChange{{Name: "Mod", OldVersion: "0", NewVersion: tt.pin, Type: diff.Updated}}
-			resolveLatestVersions(context.Background(), db, changes, nil, map[string]resolvedExtra{}, Options{Concurrency: 1})
+			resolveLatestVersions(context.Background(), db, changes, nil, map[string]downloader.Download{}, Options{Concurrency: 1})
 
 			if changes[0].NewVersion != tt.want {
 				t.Errorf("version = %q, want %q", changes[0].NewVersion, tt.want)

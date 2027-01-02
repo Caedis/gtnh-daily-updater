@@ -1,0 +1,54 @@
+package assets
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/caedis/gtnh-daily-updater/internal/downloader"
+	"github.com/caedis/gtnh-daily-updater/internal/maven"
+)
+
+// Download returns how to download a mod version: from the catalog, or from
+// Maven when the catalog lacks it. GitHub downloads try the token first, then
+// anonymously, then Maven.
+func (db *AssetsDB) Download(ctx context.Context, modName, version, githubToken string) (downloader.Download, error) {
+	dl, ok := db.catalogDownload(modName, version, githubToken)
+	if ok {
+		if db.IsGTNH(modName) {
+			maven.AddFallback(&dl, modName, version)
+		}
+		return dl, nil
+	}
+	if !db.IsGTNH(modName) {
+		return downloader.Download{}, fmt.Errorf("no download found for mod %q version %q", modName, version)
+	}
+	return maven.Download(ctx, modName, version)
+}
+
+// catalogDownload uses the token only for GitHub API URLs, so it is never sent
+// to other hosts.
+func (db *AssetsDB) catalogDownload(modName, version, githubToken string) (downloader.Download, bool) {
+	entry := db.LookupMod(modName)
+	if entry == nil {
+		return downloader.Download{}, false
+	}
+	i := slices.IndexFunc(entry.Versions, func(v VersionAsset) bool { return v.VersionTag == version })
+	if i < 0 {
+		return downloader.Download{}, false
+	}
+	v := entry.Versions[i]
+	dl := downloader.Download{URL: v.DownloadURL, Filename: v.Filename, ModName: modName}
+	if strings.HasPrefix(v.DownloadURL, "https://api.github.com/") {
+		if githubToken != "" {
+			dl.AnonURL, dl.IsGitHubAPI = v.BrowserDownloadURL, true
+		} else {
+			dl.URL = v.BrowserDownloadURL
+		}
+	}
+	if v.SHA256 != "" {
+		dl.ExpectedHash, dl.HashAlgo = v.SHA256, "sha256"
+	}
+	return dl, dl.URL != ""
+}

@@ -2,16 +2,14 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/caedis/gtnh-daily-updater/internal/assets"
 	"github.com/caedis/gtnh-daily-updater/internal/config"
-	"github.com/caedis/gtnh-daily-updater/internal/curseforge"
-	"github.com/caedis/gtnh-daily-updater/internal/github"
+	"github.com/caedis/gtnh-daily-updater/internal/extras"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
-	"github.com/caedis/gtnh-daily-updater/internal/modrinth"
 	"github.com/caedis/gtnh-daily-updater/internal/side"
 	"github.com/spf13/cobra"
 )
@@ -72,81 +70,11 @@ A same-name extra overrides the manifest entry — no need to exclude first.`,
 		}
 		spec.Side = normalizedSide
 
-		if strings.TrimSpace(spec.Match) != "" {
-			if !strings.HasPrefix(spec.Source, "github:") {
-				return wrapUsageError(fmt.Errorf("--match is only valid with --source github:Owner/Repo"))
-			}
-			if _, err := regexp.Compile(spec.Match); err != nil {
-				return wrapUsageError(fmt.Errorf("invalid --match regex %q: %w", spec.Match, err))
-			}
+		if err := extras.Check(spec); err != nil {
+			return wrapUsageError(err)
 		}
-
-		// Validate source
-		ctx := context.Background()
-		if spec.Source == "" {
-			// Assets DB source — validate mod exists
-			logging.Infoln("Fetching assets database...")
-			db, err := assets.Fetch(ctx)
-			if err != nil {
-				return fmt.Errorf("fetching assets DB: %w", err)
-			}
-			entry := db.LookupMod(name)
-			if entry == nil {
-				return fmt.Errorf("mod %q not found in assets database", name)
-			}
-			logging.Infof("  Found %s in assets DB (latest: %s)\n", name, entry.LatestVersion)
-		} else if repo, ok := strings.CutPrefix(spec.Source, "github:"); ok {
-			// GitHub source — validate repo exists
-			url := fmt.Sprintf("https://api.github.com/repos/%s", repo)
-			var info struct{}
-			if err := github.FetchJSONPreferToken(ctx, url, getGithubToken(), &info); err != nil {
-				return fmt.Errorf("checking GitHub repository %q: %w", repo, err)
-			}
-			logging.Infof("  Validated GitHub repo: %s\n", repo)
-		} else if rest, ok := strings.CutPrefix(spec.Source, "curseforge:"); ok {
-			// CurseForge source, validate format
-			projectID, fileID, channel, err := curseforge.ParseSource(rest)
-			if err != nil {
-				return wrapUsageError(fmt.Errorf("invalid --source %q: %w", spec.Source, err))
-			}
-			if getCurseForgeKey() == "" {
-				logging.Infof("  Warning: CURSEFORGE_API_KEY not set, set it before running update\n")
-			}
-			if fileID != 0 {
-				logging.Infof("  CurseForge source: project %d, file %d (pinned)\n", projectID, fileID)
-			} else {
-				ch := channel
-				if ch == "" {
-					ch = "release"
-				}
-				logging.Infof("  CurseForge source: project %d (latest, %s channel)\n", projectID, ch)
-			}
-		} else if rest, ok := strings.CutPrefix(spec.Source, "modrinth:"); ok {
-			project, versionID, channel, err := modrinth.ParseSource(rest)
-			if err != nil {
-				return wrapUsageError(fmt.Errorf("invalid --source %q: %w", spec.Source, err))
-			}
-			exists, err := modrinth.ProjectExists(ctx, project)
-			if err != nil {
-				return fmt.Errorf("checking Modrinth project: %w", err)
-			}
-			if !exists {
-				return fmt.Errorf("Modrinth project %q not found", project)
-			}
-			if versionID != "" {
-				logging.Infof("  Modrinth source: project %s, version %s (pinned)\n", project, versionID)
-			} else {
-				ch := channel
-				if ch == "" {
-					ch = "release"
-				}
-				logging.Infof("  Modrinth source: project %s (latest, %s channel)\n", project, ch)
-			}
-		} else if strings.HasPrefix(spec.Source, "http://") || strings.HasPrefix(spec.Source, "https://") {
-			// Direct URL — just note it
-			logging.Infof("  Direct URL source: %s\n", spec.Source)
-		} else {
-			return wrapUsageError(fmt.Errorf("invalid source %q: must be empty (assets DB), github:Owner/Repo, curseforge:12345, modrinth:slug, or a URL", spec.Source))
+		if err := findExtra(context.Background(), name, spec); err != nil {
+			return err
 		}
 
 		if state.ExtraMods == nil {
@@ -225,20 +153,46 @@ var extraListCmd = &cobra.Command{
 			if spec.Match != "" {
 				logging.Infof("      match: %s\n", spec.Match)
 			}
+			if err := extras.Check(spec); err != nil {
+				logging.Infof("      warning: %v\n", err)
+			}
 		}
 		return nil
 	},
 }
 
 func init() {
-	extraAddCmd.Flags().StringVar(&extraSource, "source", "", "Mod source: github:Owner/Repo or direct URL (default: assets DB)")
-	extraAddCmd.Flags().StringVar(&extraVersion, "version", "", "Pin to specific version (default: latest)")
+	extraAddCmd.Flags().StringVar(&extraSource, "source", "", "Mod source: github:Owner/Repo, curseforge:ID, modrinth:slug or a direct URL (default: assets DB)")
+	extraAddCmd.Flags().StringVar(&extraVersion, "version", "", "Pin an assets DB mod or GitHub release tag (default: latest)")
 	extraAddCmd.Flags().StringVar(&extraSide, "side", "", "Mod side: CLIENT, SERVER, or BOTH (default: BOTH)")
 	extraAddCmd.Flags().StringVar(&extraMatch, "match", "", "Regex to select a specific .jar from a multi-asset GitHub release (requires --source github:...)")
 	extraCmd.AddCommand(extraAddCmd)
 	extraCmd.AddCommand(extraRemoveCmd)
 	extraCmd.AddCommand(extraListCmd)
 	rootCmd.AddCommand(extraCmd)
+}
+
+// findExtra checks that an extra can be found and shows what would be installed.
+func findExtra(ctx context.Context, name string, spec config.ExtraModSpec) error {
+	lookup := extras.Lookup{GithubToken: getGithubToken(), CurseForgeKey: getCurseForgeKey()}
+	if spec.Source == "" {
+		logging.Infoln("Fetching assets database...")
+		db, err := assets.Fetch(ctx)
+		if err != nil {
+			return fmt.Errorf("fetching assets DB: %w", err)
+		}
+		lookup.DB = db
+	}
+	mod, err := extras.Find(ctx, name, spec, lookup)
+	if errors.Is(err, extras.ErrNoCurseForgeKey) {
+		logging.Infof("  Warning: not checked, set CURSEFORGE_API_KEY before running update\n")
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("looking up %s: %w", name, err)
+	}
+	logging.Infof("  Found %s (version: %s)\n", mod.Download.Filename, mod.Version)
+	return nil
 }
 
 func normalizeExtraSide(raw string) (string, error) {
