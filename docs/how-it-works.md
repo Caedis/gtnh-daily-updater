@@ -40,7 +40,7 @@
 - The repo skips locale, guide and packed quest files that the release build adds on top of the pack tag (`config/txloader/load/*/lang/`, `config/txloader/load/*/guidenh/`, `config/guidenh/DefaultGuide.zip`, `config/betterquesting/DefaultQuests.json.gz`) unless the pack tag tracks them; the files stay on disk, and an older repo untracks them on the next `update`
 - When `DefaultQuests.json.gz` is installed, the split files in `config/betterquesting/DefaultQuests/` are kept identical to the pack tag; BetterQuesting prefers the packed file
 - `config diff` shows your changes relative to the pack version (`git diff <configVersion>..local`)
-- `config diff "GregTech/Pollution.cfg"` shows diff for a specific file (also accepts `config/GregTech/Pollution.cfg`)
+- `config diff "GregTech/Pollution.cfg"` shows diff for a specific file or folder (also accepts `config/GregTech/Pollution.cfg` and the other tracked items, e.g. `servers.json`)
 - Config tracking requires git; config updates are skipped gracefully if git is unavailable or the repo hasn't been initialized yet
 
 ## Version Stamping

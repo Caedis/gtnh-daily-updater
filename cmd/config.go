@@ -1,10 +1,7 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"path/filepath"
 
 	stateconfig "github.com/caedis/gtnh-daily-updater/internal/config"
 	"github.com/caedis/gtnh-daily-updater/internal/gitconfigs"
@@ -34,20 +31,13 @@ Without arguments, shows git diff output of local changes vs. the pack baseline.
 			return err
 		}
 
-		gameDir := stateconfig.GameDir(instanceDir)
-		repoDir := gitconfigs.ConfigRepoDir(gameDir)
-
-		// Build git diff command: compare local branch to the pack tag
-		gitArgs := []string{"diff", state.ConfigVersion + ".." + gitconfigs.LocalBranch}
+		var file string
 		if len(args) == 1 {
-			gitArgs = append(gitArgs, "--", resolveConfigPath(args[0]))
-		} else if !configDiffAll {
-			gitArgs = append(gitArgs, "--stat")
+			file = args[0]
 		}
-
-		out, err := runGitDiff(repoDir, gitArgs)
+		out, err := gitconfigs.Diff(context.Background(), stateconfig.GameDir(instanceDir), state.ConfigVersion, file, configDiffAll)
 		if err != nil {
-			return fmt.Errorf("git diff: %w", err)
+			return err
 		}
 
 		if out == "" {
@@ -58,35 +48,6 @@ Without arguments, shows git diff output of local changes vs. the pack baseline.
 		logging.Infoln(out)
 		return nil
 	},
-}
-
-func resolveConfigPath(p string) string {
-	// Allow both "config/foo.cfg" and "foo.cfg" (relative to config/)
-	if filepath.IsAbs(p) {
-		return p
-	}
-	// Check if it already starts with a tracked dir name
-	for _, prefix := range []string{"config/", "journeymap/", "resourcepacks/", "serverutilities/"} {
-		if len(p) >= len(prefix) && p[:len(prefix)] == prefix {
-			return p
-		}
-	}
-	// Default to config/ prefix
-	return filepath.Join("config", p)
-}
-
-func runGitDiff(repoDir string, args []string) (string, error) {
-	cmd := gitconfigs.GitCommand(context.Background(), repoDir, args...)
-	var out, stderr bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if stderr.Len() > 0 {
-			return "", fmt.Errorf("%w\n%s", err, stderr.String())
-		}
-		return "", err
-	}
-	return out.String(), nil
 }
 
 func init() {

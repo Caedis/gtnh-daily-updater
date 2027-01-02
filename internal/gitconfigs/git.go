@@ -15,8 +15,8 @@ func IsGitAvailable() bool {
 	return err == nil
 }
 
-// GitCommand builds a git command for dir, enabling core.longpaths on Windows.
-func GitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+// gitCommand builds a git command for dir, enabling core.longpaths on Windows.
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		if len(args) > 0 && args[0] == "clone" {
 			// clone -c persists the setting in the new repo
@@ -33,7 +33,7 @@ func GitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 
 // runGit runs a git command in the given working directory.
 func runGit(ctx context.Context, dir string, args ...string) error {
-	cmd := GitCommand(ctx, dir, args...)
+	cmd := gitCommand(ctx, dir, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -46,7 +46,7 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 
 // runGitOutput runs a git command and returns its combined stdout+stderr.
 func runGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := GitCommand(ctx, dir, args...)
+	cmd := gitCommand(ctx, dir, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
