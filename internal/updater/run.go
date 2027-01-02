@@ -61,10 +61,7 @@ func Run(ctx context.Context, opts Options) (*UpdateResult, error) {
 			}
 		}
 		logging.Infoln("Already up to date.")
-		result.DefaultQuestsError = refreshDefaultQuests(ctx, opts, gameDir, state)
-		result.DefaultGuideError = refreshDefaultGuide(ctx, opts, gameDir, state, plan.configVersion)
-		result.ResourcePackErrors = refreshResourcePacks(ctx, opts, gameDir, state.Side, plan.configVersion)
-		result.TranslationError = refreshDailyTranslation(ctx, opts, gameDir, mode, state, db)
+		result.Warnings = refreshPackFiles(ctx, opts, gameDir, plan, state)
 		return result, nil
 	}
 
@@ -111,10 +108,7 @@ func Run(ctx context.Context, opts Options) (*UpdateResult, error) {
 	if err := persistUpdatedState(opts.InstanceDir, state, m, mode, plan.configVersion, plan.displayVersion.Long, result); err != nil {
 		return nil, err
 	}
-	result.DefaultQuestsError = refreshDefaultQuests(ctx, opts, gameDir, state)
-	result.DefaultGuideError = refreshDefaultGuide(ctx, opts, gameDir, state, plan.configVersion)
-	result.ResourcePackErrors = refreshResourcePacks(ctx, opts, gameDir, state.Side, plan.configVersion)
-	result.TranslationError = refreshDailyTranslation(ctx, opts, gameDir, mode, state, db)
+	result.Warnings = refreshPackFiles(ctx, opts, gameDir, plan, state)
 
 	return result, nil
 }

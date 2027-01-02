@@ -36,9 +36,11 @@ func TestRunRefreshesDefaultQuests(t *testing.T) {
 		want      string
 		wantErr   bool
 		wantState string
+		missing   bool
 	}{
 		{name: "replace stale", entry: packed.Bytes(), want: packed.String(), wantState: tag},
 		{name: "already current", entry: packed.Bytes(), recorded: tag, want: "old", wantState: tag},
+		{name: "restore deleted", entry: packed.Bytes(), recorded: tag, missing: true, want: packed.String(), wantState: tag},
 		{name: "release predates archive", want: "old", wantState: tag},
 		{name: "corrupt archive", entry: []byte("broken"), want: "old", wantErr: true},
 		{name: "missing release", status: http.StatusNotFound, want: "old", wantErr: true},
@@ -94,6 +96,11 @@ func TestRunRefreshesDefaultQuests(t *testing.T) {
 			if err := os.WriteFile(dest, []byte("old"), 0644); err != nil {
 				t.Fatal(err)
 			}
+			if tc.missing {
+				if err := os.Remove(dest); err != nil {
+					t.Fatal(err)
+				}
+			}
 			state := config.LocalState{Side: "server", Mode: manifest.ModeDaily, ConfigVersion: tag, DefaultQuestsVersion: tc.recorded}
 			if err := state.Save(instance); err != nil {
 				t.Fatal(err)
@@ -106,8 +113,8 @@ func TestRunRefreshesDefaultQuests(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (result.DefaultQuestsError != nil) != tc.wantErr {
-				t.Fatalf("DefaultQuestsError = %v, want error %v", result.DefaultQuestsError, tc.wantErr)
+			if (len(result.Warnings) > 0) != tc.wantErr {
+				t.Fatalf("Warnings = %v, want error %v", result.Warnings, tc.wantErr)
 			}
 			if got, err := os.ReadFile(dest); err != nil || string(got) != tc.want {
 				t.Fatalf("archive = %q, %v; want %q", got, err, tc.want)

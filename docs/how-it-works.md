@@ -5,9 +5,9 @@
 - **Mods** are updated to the versions the manifest pins. With `--latest`, the newest non-pre releases are used when available (only use this if you know what you are doing). Mods stay on the source the manifest pins, e.g. the GTNH fork rather than upstream.
 - **lwjgl3ify launcher library**: the lwjgl3ify files outside `mods/` are kept at the version of the installed mod, and installed again if an earlier update could not finish them.
 - **Configs** are merged using git, see [Config Tracking](#config-tracking).
-- **Language pack**: the active language pack is updated on daily clients. Files included in the official translation ZIP replace local copies, including local edits.
+- **Language pack**: the active language pack is updated on daily clients. Files included in the official translation ZIP replace local copies, including local edits. A pack whose `GregTech_<language>.lang` was deleted is installed again.
 - **Client guide**: the release marked Latest in GTNH-Guide-Pack is checked even when the mods and configs are up to date. The installed guide is kept if that release targets a different GTNH version. Guide downloads are cached alongside mods.
-- **Default quests**: the packed quests (`config/betterquesting/DefaultQuests.json.gz`) are installed from the pack release matching the installed config version, replacing local edits. Only the needed parts of the release ZIP are downloaded.
+- **Default quests**: the packed quests (`config/betterquesting/DefaultQuests.json.gz`) are installed from the pack release matching the installed config version, replacing local edits, and again if the file was deleted. Only the needed parts of the release ZIP are downloaded.
 - **Resource packs** are only updated on request, see [Resource Packs](resource-packs.md).
 - **Displayed version** is stamped into the instance, see [Version Stamping](#version-stamping).
 

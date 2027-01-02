@@ -27,8 +27,6 @@ func (db *AssetsDB) Download(ctx context.Context, modName, version, githubToken 
 	return maven.Download(ctx, modName, version)
 }
 
-// catalogDownload uses the token only for GitHub API URLs, so it is never sent
-// to other hosts.
 func (db *AssetsDB) catalogDownload(modName, version, githubToken string) (downloader.Download, bool) {
 	entry := db.LookupMod(modName)
 	if entry == nil {
@@ -38,8 +36,15 @@ func (db *AssetsDB) catalogDownload(modName, version, githubToken string) (downl
 	if i < 0 {
 		return downloader.Download{}, false
 	}
-	v := entry.Versions[i]
-	dl := downloader.Download{URL: v.DownloadURL, Filename: v.Filename, ModName: modName}
+	dl := entry.Versions[i].Download(githubToken)
+	dl.ModName = modName
+	return dl, dl.URL != ""
+}
+
+// Download returns how to download the asset. The token is only used for GitHub
+// API URLs, so it is never sent to other hosts.
+func (v VersionAsset) Download(githubToken string) downloader.Download {
+	dl := downloader.Download{URL: v.DownloadURL, Filename: v.Filename}
 	if strings.HasPrefix(v.DownloadURL, "https://api.github.com/") {
 		if githubToken != "" {
 			dl.AnonURL, dl.IsGitHubAPI = v.BrowserDownloadURL, true
@@ -50,5 +55,5 @@ func (db *AssetsDB) catalogDownload(modName, version, githubToken string) (downl
 	if v.SHA256 != "" {
 		dl.ExpectedHash, dl.HashAlgo = v.SHA256, "sha256"
 	}
-	return dl, dl.URL != ""
+	return dl
 }

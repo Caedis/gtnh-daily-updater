@@ -42,7 +42,9 @@ func refreshDailyTranslation(ctx context.Context, opts Options, gameDir, mode st
 		return nil
 	}
 	release := asset.Filename
-	if !opts.Force && state.TranslationRelease == release {
+	// Every pack has this file, so it stands for the whole pack.
+	installed := fileExists(filepath.Join(gameDir, "GregTech_"+locale+".lang"))
+	if !opts.Force && installed && state.TranslationRelease == release {
 		logging.Infof("  Translation (%s, %s): already installed\n", locale, release)
 		return nil
 	}
@@ -111,13 +113,8 @@ func installTranslation(ctx context.Context, gameDir, locale string, asset asset
 		}
 	}()
 
-	downloadURL := asset.BrowserDownloadURL
-	useAPI := token != "" && asset.DownloadURL != ""
-	if useAPI {
-		downloadURL = asset.DownloadURL
-	}
-	archivePath := filepath.Join(stage, "translation.zip")
-	if err := downloader.DownloadToFile(ctx, downloadURL, archivePath, token, useAPI); err != nil {
+	archivePath, err := downloader.File(ctx, asset.Download(token), stage, token, "", nil)
+	if err != nil {
 		return err
 	}
 	files, err := stageTranslation(archivePath, stage, locale, maxTranslationBytes)

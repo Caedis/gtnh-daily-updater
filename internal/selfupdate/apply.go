@@ -3,8 +3,6 @@ package selfupdate
 import (
 	"archive/zip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -15,31 +13,13 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/downloader"
 )
 
-// Download fetches the release asset zip to destZip.
-func Download(ctx context.Context, info *LatestInfo, destZip string) error {
-	if err := os.MkdirAll(filepath.Dir(destZip), 0o755); err != nil {
-		return fmt.Errorf("preparing download dir: %w", err)
+// Download fetches the release asset zip to dir, checks its SHA256 and returns its path.
+func Download(ctx context.Context, info *LatestInfo, dir string) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("preparing download dir: %w", err)
 	}
-	return downloader.DownloadToFile(ctx, info.AssetURL, destZip, "", false)
-}
-
-// VerifySHA256 computes the SHA256 of path and compares it to expected (hex).
-func VerifySHA256(path, expected string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return fmt.Errorf("hashing %s: %w", path, err)
-	}
-	got := hex.EncodeToString(h.Sum(nil))
-	if !strings.EqualFold(got, expected) {
-		return fmt.Errorf("sha256 mismatch: got %s want %s", got, expected)
-	}
-	return nil
+	dl := downloader.Download{URL: info.AssetURL, Filename: info.AssetName, ExpectedHash: info.SHA256, HashAlgo: "sha256"}
+	return downloader.File(ctx, dl, dir, "", "", nil)
 }
 
 // ExtractBinary opens zipPath, finds the binary entry, and writes it to dest.

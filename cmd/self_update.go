@@ -74,17 +74,12 @@ func runSelfUpdate(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("resolving cache dir: %w", err)
 	}
 	workDir := filepath.Join(cacheDir, "selfupdate")
-	zipPath := filepath.Join(workDir, info.AssetName)
 	binPath := filepath.Join(workDir, selfupdate.BinaryName()+".new")
 
 	logging.Infof("Downloading %s...\n", info.AssetURL)
-	if err := selfupdate.Download(ctx, info, zipPath); err != nil {
+	zipPath, err := selfupdate.Download(ctx, info, workDir)
+	if err != nil {
 		return fmt.Errorf("downloading: %w", err)
-	}
-
-	if err := selfupdate.VerifySHA256(zipPath, info.SHA256); err != nil {
-		_ = os.Remove(zipPath)
-		return fmt.Errorf("verifying download: %w", err)
 	}
 
 	if err := selfupdate.ExtractBinary(zipPath, binPath); err != nil {

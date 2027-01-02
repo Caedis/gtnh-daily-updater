@@ -129,11 +129,11 @@ func TestSelectLatestResult(t *testing.T) {
 	if got.Version != "1.1.0" {
 		t.Fatalf("version=%q want=1.1.0", got.Version)
 	}
-	if got.URL != "https://example.test/mod-1.1.0.jar" {
-		t.Fatalf("url=%q want browser download URL", got.URL)
+	if got.Download.URL != "https://example.test/mod-1.1.0.jar" {
+		t.Fatalf("url=%q want browser download URL", got.Download.URL)
 	}
-	if got.IsAPI {
-		t.Fatalf("IsAPI=true want=false")
+	if got.Download.IsGitHubAPI {
+		t.Fatalf("IsGitHubAPI=true want=false")
 	}
 }
 
@@ -155,11 +155,11 @@ func TestSelectLatestResultUsesAPIURLWithToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("selectLatestResult failed: %v", err)
 	}
-	if !got.IsAPI {
-		t.Fatalf("IsAPI=false want=true")
+	if !got.Download.IsGitHubAPI {
+		t.Fatalf("IsGitHubAPI=false want=true")
 	}
-	if got.URL != "https://api.github.com/assets/123" {
-		t.Fatalf("url=%q want API url", got.URL)
+	if got.Download.URL != "https://api.github.com/assets/123" {
+		t.Fatalf("url=%q want API url", got.Download.URL)
 	}
 }
 
@@ -215,11 +215,11 @@ func TestFetchLatestRelease(t *testing.T) {
 	if got.Version != "1.2.0" {
 		t.Fatalf("version=%q want=1.2.0", got.Version)
 	}
-	if got.URL != "https://api.github.com/assets/999" {
-		t.Fatalf("url=%q want api url", got.URL)
+	if got.Download.URL != "https://api.github.com/assets/999" {
+		t.Fatalf("url=%q want api url", got.Download.URL)
 	}
-	if !got.IsAPI {
-		t.Fatalf("IsAPI=false want=true")
+	if !got.Download.IsGitHubAPI {
+		t.Fatalf("IsGitHubAPI=false want=true")
 	}
 }
 

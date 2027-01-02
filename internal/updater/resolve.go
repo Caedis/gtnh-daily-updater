@@ -2,7 +2,6 @@ package updater
 
 import (
 	"context"
-	"strings"
 	"sync"
 
 	"github.com/caedis/gtnh-daily-updater/internal/assets"
@@ -90,17 +89,8 @@ func resolveLatestVersions(ctx context.Context, db *assets.AssetsDB, changes []d
 				if gh := fetchLatestReleasePreferToken(ctx, repo, opts.GithubToken, opts.AllowPreRelease); gh != nil {
 					// GitHub reachable: authoritative. Override only when newer.
 					if semver.Compare(gh.Version, currentVer) > 0 {
-						extra := downloader.Download{
-							ModName:     name,
-							URL:         gh.URL,
-							AnonURL:     gh.AnonURL,
-							Filename:    gh.Filename,
-							IsGitHubAPI: gh.IsAPI,
-						}
-						if d := strings.TrimPrefix(gh.Digest, "sha256:"); d != "" && d != gh.Digest {
-							extra.ExpectedHash = d
-							extra.HashAlgo = "sha256"
-						}
+						extra := gh.Download
+						extra.ModName = name
 						maven.AddFallback(&extra, name, gh.Version)
 						mu.Lock()
 						results = append(results, latestResult{idx: idx, version: gh.Version, extra: &extra})

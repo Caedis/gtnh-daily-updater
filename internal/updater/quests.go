@@ -26,7 +26,8 @@ var packReleaseURL = gitconfigs.RemoteURL + "/releases/download"
 // The release build generates them, so the config repo never has them.
 func refreshDefaultQuests(ctx context.Context, opts Options, gameDir string, state *config.LocalState) error {
 	version := state.ConfigVersion
-	if version == "" || !opts.Force && state.DefaultQuestsVersion == version {
+	dest := filepath.Join(gameDir, filepath.FromSlash(gitconfigs.DefaultQuestsArchivePath))
+	if version == "" || !opts.Force && state.DefaultQuestsVersion == version && fileExists(dest) {
 		return nil
 	}
 
@@ -34,7 +35,6 @@ func refreshDefaultQuests(ctx context.Context, opts Options, gameDir string, sta
 	defer cancel()
 	data, err := fetchDefaultQuests(ctx, version)
 	if err == nil && data != nil {
-		dest := filepath.Join(gameDir, filepath.FromSlash(gitconfigs.DefaultQuestsArchivePath))
 		if err = os.MkdirAll(filepath.Dir(dest), 0755); err == nil {
 			err = fileutil.WriteFileAtomic(dest, data, 0644)
 		}

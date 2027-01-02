@@ -100,6 +100,14 @@ func Run(ctx context.Context, downloads []Download, destDir string, concurrency 
 	return results
 }
 
+// File downloads one file to destDir like Run does, and returns its path.
+func File(ctx context.Context, dl Download, destDir, githubToken, cacheDir string, onProgress func(Progress)) (string, error) {
+	if err := Run(ctx, []Download{dl}, destDir, 1, githubToken, cacheDir, onProgress)[0].Err; err != nil {
+		return "", err
+	}
+	return filepath.Join(destDir, fileutil.SanitizeFilename(dl.Filename)), nil
+}
+
 // downloadFileWithRetry tries dl.URL, then AnonURL, then MavenFallback.
 func downloadFileWithRetry(ctx context.Context, dl Download, destDir, githubToken, cacheDir string) error {
 	err := downloadFileWithRetryURL(ctx, dl, destDir, githubToken, cacheDir, dl.AnonURL != "" || dl.MavenFallback != nil)
@@ -302,51 +310,6 @@ func copyFile(src, dst string) error {
 	if err := os.Rename(tmpPath, dst); err != nil {
 		os.Remove(tmpPath)
 		return fmt.Errorf("finalizing %s: %w", dst, err)
-	}
-
-	return nil
-}
-
-// DownloadToFile downloads a single file from the given URL to destPath with retries.
-func DownloadToFile(ctx context.Context, url, destPath, githubToken string, isGitHubAPI bool) error {
-	return retryWithBackoff(ctx, maxRetries, func() error {
-		return downloadToFileOnce(ctx, url, destPath, githubToken, isGitHubAPI)
-	})
-}
-
-func downloadToFileOnce(ctx context.Context, url, destPath, githubToken string, isGitHubAPI bool) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return fmt.Errorf("creating request: %w", err)
-	}
-
-	if isGitHubAPI && githubToken != "" {
-		req.Header.Set("Accept", "application/octet-stream")
-		req.Header.Set("Authorization", "token "+githubToken)
-	}
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("downloading: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("downloading: HTTP %d", resp.StatusCode)
-	}
-
-	f, err := os.Create(destPath)
-	if err != nil {
-		return fmt.Errorf("creating file: %w", err)
-	}
-
-	_, err = io.Copy(f, resp.Body)
-	closeErr := f.Close()
-	if err != nil {
-		return fmt.Errorf("writing file: %w", err)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("closing file: %w", closeErr)
 	}
 
 	return nil

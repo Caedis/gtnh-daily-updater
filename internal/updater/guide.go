@@ -51,10 +51,7 @@ func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, stat
 		logging.Infof("  Warning: %v\n", err)
 		return err
 	}
-	expectedHash, ok := strings.CutPrefix(asset.Digest, "sha256:")
-	if !ok {
-		expectedHash = ""
-	}
+	expectedHash := asset.Download("").ExpectedHash
 
 	dest := filepath.Join(gameDir, filepath.FromSlash(gitconfigs.DefaultGuidePath))
 	installedHash := expectedHash
@@ -73,7 +70,7 @@ func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, stat
 	}
 
 	logging.Infof("Updating DefaultGuide.zip from GTNH-Guide-Pack %s...\n", tag)
-	data, err := fetchReleaseZIP(ctx, opts, gameDir, "GTNH-Guide-Pack", asset, expectedHash)
+	data, err := fetchReleaseZIP(ctx, opts, gameDir, "GTNH-Guide-Pack", asset)
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
 	if err == nil {
 		err = os.MkdirAll(filepath.Dir(dest), 0755)
@@ -116,7 +113,7 @@ func latestGuide(ctx context.Context, token string, shared *SharedData) (*guideR
 func fetchLatestGuide(ctx context.Context, token string) (*guideRelease, error) {
 	guide := &guideRelease{tag: "latest"}
 	var release github.Release
-	if err := github.FetchJSON(ctx, guideReleaseURL, token, &release); err != nil {
+	if err := github.FetchJSONPreferToken(ctx, guideReleaseURL, token, &release); err != nil {
 		return guide, fmt.Errorf("looking up latest GTNH-Guide-Pack release: %w", err)
 	}
 	if release.TagName == "" {
@@ -172,27 +169,25 @@ func checkGuideCompatibility(gameVersion, configVersion string) error {
 }
 
 // fetchReleaseZIP downloads and validates a release ZIP, retrying and caching like mod jars.
-func fetchReleaseZIP(ctx context.Context, opts Options, gameDir, cacheName string, asset github.ReleaseAsset, expectedHash string) ([]byte, error) {
+func fetchReleaseZIP(ctx context.Context, opts Options, gameDir, cacheName string, asset github.ReleaseAsset) ([]byte, error) {
 	stage, err := os.MkdirTemp(gameDir, ".download-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(stage)
 
-	// The hash in the name keeps a re-uploaded asset from hitting a stale cache entry.
-	dl := downloader.Download{URL: asset.BrowserDownloadURL, ModName: cacheName, Filename: asset.Name}
+	dl := asset.Download("")
+	dl.ModName = cacheName
 	cacheDir := ""
-	if expectedHash != "" {
-		dl.Filename = expectedHash + "-" + asset.Name
-		dl.ExpectedHash = expectedHash
-		dl.HashAlgo = "sha256"
+	if dl.ExpectedHash != "" {
+		// The hash in the name keeps a re-uploaded asset from hitting a stale cache entry.
+		dl.Filename = dl.ExpectedHash + "-" + dl.Filename
 		cacheDir = resolveCacheDirectory(opts)
 	}
-	if result := downloader.Run(ctx, []downloader.Download{dl}, stage, 1, "", cacheDir, nil)[0]; result.Err != nil {
-		return nil, result.Err
+	path, err := downloader.File(ctx, dl, stage, "", cacheDir, nil)
+	if err != nil {
+		return nil, err
 	}
-
-	path := filepath.Join(stage, fileutil.SanitizeFilename(dl.Filename))
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err

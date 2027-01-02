@@ -16,7 +16,6 @@ import (
 
 	"github.com/caedis/gtnh-daily-updater/internal/config"
 	"github.com/caedis/gtnh-daily-updater/internal/downloader"
-	"github.com/caedis/gtnh-daily-updater/internal/fileutil"
 	"github.com/caedis/gtnh-daily-updater/internal/github"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
 	"github.com/caedis/gtnh-daily-updater/internal/manifest"
@@ -112,16 +111,13 @@ func unpackDaily(ctx context.Context, opts InstallOptions) error {
 	}
 
 	logging.Infof("Downloading %s...\n", asset.Name)
-	dl := downloader.Download{URL: asset.BrowserDownloadURL, Filename: asset.Name}
-	if sha, ok := strings.CutPrefix(asset.Digest, "sha256:"); ok {
-		dl.HashAlgo, dl.ExpectedHash = "sha256", sha
-	}
-	if err := downloader.Run(ctx, []downloader.Download{dl}, staging, 1, "", "", newProgressPrinter())[0].Err; err != nil {
+	zipPath, err := downloader.File(ctx, asset.Download(""), staging, "", "", newProgressPrinter())
+	if err != nil {
 		return err
 	}
 
 	logging.Infoln("Extracting...")
-	if err := extractBuild(filepath.Join(staging, fileutil.SanitizeFilename(asset.Name)), files); err != nil {
+	if err := extractBuild(zipPath, files); err != nil {
 		return fmt.Errorf("extracting %s: %w", asset.Name, err)
 	}
 	extracted, err := os.ReadDir(files)

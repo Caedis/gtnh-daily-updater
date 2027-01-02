@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/caedis/gtnh-daily-updater/internal/downloader"
 	"github.com/caedis/gtnh-daily-updater/internal/semver"
 )
 
@@ -30,14 +31,24 @@ type ReleaseAsset struct {
 	Digest             string `json:"digest"` // e.g. "sha256:abcdef..."
 }
 
+// Download returns how to download the asset. With a token the API URL comes
+// first and the browser URL is tried without the token.
+func (a ReleaseAsset) Download(token string) downloader.Download {
+	dl := downloader.Download{URL: strings.TrimSpace(a.BrowserDownloadURL), Filename: strings.TrimSpace(a.Name)}
+	if apiURL := strings.TrimSpace(a.URL); token != "" && apiURL != "" {
+		dl.URL, dl.AnonURL, dl.IsGitHubAPI = apiURL, dl.URL, true
+	}
+	// Other digest algorithms are left unchecked.
+	if sha, ok := strings.CutPrefix(a.Digest, "sha256:"); ok && sha != "" {
+		dl.ExpectedHash, dl.HashAlgo = sha, "sha256"
+	}
+	return dl
+}
+
 // LatestResult holds the result of a GitHub latest-release lookup.
 type LatestResult struct {
 	Version  string
-	Filename string
-	URL      string
-	AnonURL  string // browser URL to try without a token, set when IsAPI
-	IsAPI    bool
-	Digest   string // raw "sha256:..." from the chosen release asset
+	Download downloader.Download
 }
 
 const releasesPerPage = 25
@@ -202,26 +213,11 @@ func selectLatestResult(releases []Release, token string, allowPre bool) (*Lates
 			continue
 		}
 
-		downloadURL := strings.TrimSpace(asset.BrowserDownloadURL)
-		anonURL := ""
-		isAPI := false
-		if token != "" && strings.TrimSpace(asset.URL) != "" {
-			anonURL = downloadURL
-			downloadURL = strings.TrimSpace(asset.URL)
-			isAPI = true
-		}
-		if downloadURL == "" {
+		dl := asset.Download(token)
+		if dl.URL == "" {
 			continue
 		}
-
-		best = &LatestResult{
-			Version:  tag,
-			Filename: strings.TrimSpace(asset.Name),
-			URL:      downloadURL,
-			AnonURL:  anonURL,
-			IsAPI:    isAPI,
-			Digest:   asset.Digest,
-		}
+		best = &LatestResult{Version: tag, Download: dl}
 	}
 
 	if best == nil {

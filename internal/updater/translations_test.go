@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -31,6 +33,8 @@ func TestUpdateTranslation(t *testing.T) {
 		dryRun     bool
 		installed  bool
 		force      bool
+		missing    bool
+		expired    bool
 	}{
 		{name: "replace complete files and preserve unrelated files", status: http.StatusOK, side: "client", mode: manifest.ModeDaily},
 		{name: "preserve installed translation on HTTP error", status: http.StatusNotFound, side: "client", mode: manifest.ModeDaily},
@@ -40,6 +44,8 @@ func TestUpdateTranslation(t *testing.T) {
 		{name: "skip dry run", status: http.StatusOK, side: "client", mode: manifest.ModeDaily, dryRun: true},
 		{name: "keep local edits when release is installed", status: http.StatusOK, side: "client", mode: manifest.ModeDaily, installed: true},
 		{name: "force reinstalls the same release", status: http.StatusOK, side: "client", mode: manifest.ModeDaily, installed: true, force: true},
+		{name: "restore a deleted translation", status: http.StatusOK, side: "client", mode: manifest.ModeDaily, installed: true, missing: true},
+		{name: "fall back from an expired token", status: http.StatusOK, side: "client", mode: manifest.ModeDaily, expired: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -54,6 +60,12 @@ func TestUpdateTranslation(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if tc.missing {
+				if err := os.Remove(filepath.Join(dir, gregtech)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -77,19 +89,24 @@ func TestUpdateTranslation(t *testing.T) {
 			if err := archive.Close(); err != nil {
 				t.Fatal(err)
 			}
-			shouldDownload := tc.side == "client" && tc.mode == manifest.ModeDaily && !tc.dryRun && (!tc.installed || tc.force)
+			shouldDownload := tc.side == "client" && tc.mode == manifest.ModeDaily && !tc.dryRun && (!tc.installed || tc.force || tc.missing)
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
+				if r.Header.Get("Authorization") != "" {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
 				w.WriteHeader(tc.status)
 				if tc.status == http.StatusOK {
 					_, _ = w.Write(data.Bytes())
 				}
 			}))
 			defer server.Close()
+			defer rewriteDefaultHTTPClient(t, server)()
 			db := &assets.AssetsDB{Translations: assets.AssetEntry{Versions: []assets.VersionAsset{
 				{VersionTag: "de_DE-latest", Filename: "GTNH-de_DE-Translation-Daily-2026-11-18+526.zip"},
-				{VersionTag: "ru_RU-latest", Filename: release, BrowserDownloadURL: server.URL},
+				{VersionTag: "ru_RU-latest", Filename: release, DownloadURL: "https://api.github.com/asset", BrowserDownloadURL: server.URL},
 			}}}
 
 			state := &config.LocalState{Side: tc.side, Mode: tc.mode, ConfigVersion: "cfg"}
@@ -99,7 +116,13 @@ func TestUpdateTranslation(t *testing.T) {
 			if err := state.Save(dir); err != nil {
 				t.Fatal(err)
 			}
+			token := ""
+			if tc.expired {
+				token = "expired"
+			}
 			result, err := Run(t.Context(), Options{
+				GithubToken: token,
+				NoCache:     true,
 				InstanceDir: dir,
 				DryRun:      tc.dryRun,
 				Force:       tc.force,
@@ -109,8 +132,8 @@ func TestUpdateTranslation(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantError := shouldDownload && (tc.status != http.StatusOK || tc.invalidZIP)
-			if (result.TranslationError != nil) != wantError {
-				t.Fatalf("TranslationError = %v, want error: %v", result.TranslationError, wantError)
+			if slices.ContainsFunc(result.Warnings, func(err error) bool { return strings.HasPrefix(err.Error(), "Translation: ") }) != wantError {
+				t.Fatalf("Warnings = %v, want a translation error: %v", result.Warnings, wantError)
 			}
 			if (requests.Load() > 0) != shouldDownload {
 				t.Fatalf("translation download requests = %d, want download: %v", requests.Load(), shouldDownload)

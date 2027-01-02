@@ -55,7 +55,7 @@ Or pass per command:
 gtnh-daily-updater update --github-token your_token_here
 ```
 
-GTNH mods are downloaded from GitHub with the token (if set), then from GitHub without it, then from the GTNH Maven. `github:` extras use the same order for both the release lookup and the download, but never use Maven. The token is only sent to the GitHub API.
+GTNH mods are downloaded from GitHub with the token (if set), then from GitHub without it, then from the GTNH Maven. `github:` extras use the same order for both the release lookup and the download, but never use Maven. Translations and the guide lookup also fall back to no token. The token is only sent to the GitHub API.
 
 ## CurseForge API Key
 

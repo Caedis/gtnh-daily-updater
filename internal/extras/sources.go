@@ -82,15 +82,9 @@ func (s githubSource) find(ctx context.Context, _ string, spec config.ExtraModSp
 		return Mod{}, fmt.Errorf("no primary .jar asset found in release %s of %s, pick one with --match; candidates: %s", release.TagName, s.repo, candidates)
 	}
 
-	dl := downloader.Download{URL: strings.TrimSpace(asset.BrowserDownloadURL), Filename: asset.Name}
-	if apiURL := strings.TrimSpace(asset.URL); apiURL != "" && l.GithubToken != "" {
-		dl.URL, dl.AnonURL, dl.IsGitHubAPI = apiURL, dl.URL, true
-	}
+	dl := asset.Download(l.GithubToken)
 	if dl.URL == "" {
 		return Mod{}, fmt.Errorf("release asset %s has no download URL", asset.Name)
-	}
-	if sha, ok := strings.CutPrefix(asset.Digest, "sha256:"); ok && sha != "" {
-		dl.ExpectedHash, dl.HashAlgo = sha, "sha256"
 	}
 	return Mod{Version: release.TagName, Download: dl}, nil
 }

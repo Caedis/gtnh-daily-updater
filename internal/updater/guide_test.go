@@ -196,10 +196,16 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if (result.DefaultGuideError != nil) != tc.wantWarning {
-					t.Fatalf("DefaultGuideError = %v, want warning %v", result.DefaultGuideError, tc.wantWarning)
+				var warning error
+				for _, err := range result.Warnings {
+					if strings.Contains(err.Error(), "DefaultGuide.zip") {
+						warning = err
+					}
 				}
-				if warn := result.DefaultGuideError; warn != nil && !strings.Contains(warn.Error(), "DefaultGuide.zip (0.1.30)") {
+				if (warning != nil) != tc.wantWarning {
+					t.Fatalf("guide warning = %v, want warning %v", warning, tc.wantWarning)
+				}
+				if warn := warning; warn != nil && !strings.Contains(warn.Error(), "DefaultGuide.zip (0.1.30)") {
 					t.Fatalf("warning lacks release context: %v", warn)
 				}
 				got, err := os.ReadFile(dest)
@@ -236,6 +242,10 @@ func TestRunRepairsDefaultGuide(t *testing.T) {
 func TestLatestGuideReusesSharedLookup(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		requests.Add(1)
 		if strings.HasSuffix(r.URL.Path, ".json") {
 			_, _ = w.Write([]byte(`{"pack_game_version":"2.10.X"}`))
@@ -252,7 +262,7 @@ func TestLatestGuideReusesSharedLookup(t *testing.T) {
 
 	shared := &SharedData{}
 	for range 2 {
-		guide, err := latestGuide(t.Context(), "", shared)
+		guide, err := latestGuide(t.Context(), "expired", shared)
 		if err != nil || guide.tag != "1" || guide.gameVersion != "2.10.X" {
 			t.Fatalf("latestGuide = %+v, %v", guide, err)
 		}

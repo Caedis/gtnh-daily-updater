@@ -181,8 +181,7 @@ func refreshResourcePack(ctx context.Context, opts Options, gameDir, path string
 	}
 
 	logging.Infof("Updating resource pack %s (%s -> %s)...\n", name, updater.Version, latest.Version)
-	hash, _ := strings.CutPrefix(asset.Digest, "sha256:")
-	data, err := fetchReleaseZIP(ctx, opts, gameDir, source.Repo, asset, hash)
+	data, err := fetchReleaseZIP(ctx, opts, gameDir, source.Repo, asset)
 	if err != nil {
 		return false, err
 	}

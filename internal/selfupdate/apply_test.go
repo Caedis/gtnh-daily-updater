@@ -3,12 +3,16 @@ package selfupdate
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func writeZip(t *testing.T, dir string, entries map[string][]byte) (string, string) {
@@ -35,15 +39,24 @@ func writeZip(t *testing.T, dir string, entries map[string][]byte) (string, stri
 	return path, hex.EncodeToString(sum[:])
 }
 
-func TestVerifySHA256(t *testing.T) {
-	dir := t.TempDir()
-	path, sum := writeZip(t, dir, map[string][]byte{BinaryName(): []byte("hello")})
+func TestDownloadChecksHash(t *testing.T) {
+	path, sum := writeZip(t, t.TempDir(), map[string][]byte{BinaryName(): []byte("hello")})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, path) }))
+	defer server.Close()
 
-	if err := VerifySHA256(path, sum); err != nil {
-		t.Fatalf("VerifySHA256: %v", err)
-	}
-	if err := VerifySHA256(path, "00"); err == nil {
-		t.Fatal("expected mismatch error")
+	for hash, ok := range map[string]bool{sum: true, "00": false} {
+		// The deadline cuts the retry waits short.
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		dir := filepath.Join(t.TempDir(), "new")
+		got, err := Download(ctx, &LatestInfo{AssetName: "tool.zip", AssetURL: server.URL, SHA256: hash}, dir)
+		if (err == nil) != ok {
+			t.Fatalf("hash %s: err = %v, want success %v", hash, err, ok)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil || (len(entries) == 1) != ok || ok && got != filepath.Join(dir, "tool.zip") {
+			t.Errorf("hash %s: path %q, files %v, %v", hash, got, entries, err)
+		}
 	}
 }
 
