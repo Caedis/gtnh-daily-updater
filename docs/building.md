@@ -1,9 +1,17 @@
 # Building from Source
 
-Requires Go 1.26+.
+Install [mise](https://mise.jdx.dev/), which provides the Go version from the `toolchain` line in `go.mod` and the build tools from `mise.toml`:
 
 ```bash
-go build -o gtnh-daily-updater .
+mise trust
+mise install
+mise run build
+```
+
+This builds a static binary. Without mise, use Go 1.26+:
+
+```bash
+CGO_ENABLED=0 go build -o gtnh-daily-updater .
 ```
 
 Or install into your Go bin:
@@ -14,7 +22,7 @@ go install .
 
 ## Windows
 
-Embedding the included manifest file prevents unnecessary UAC admin prompts:
+Embedding the included manifest file prevents unnecessary UAC admin prompts. `mise install` provides `rsrc`; the first step is only needed without mise:
 
 ```powershell
 # Install rsrc (one-time setup)
@@ -38,6 +46,6 @@ go build -o gtnh-daily-updater.exe .
 ## Tests
 
 ```bash
-go test ./...
-go vet ./...
+mise run test
+mise run vet
 ```

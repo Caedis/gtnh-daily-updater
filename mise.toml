@@ -1,0 +1,20 @@
+# Go version comes from the toolchain line in go.mod
+[settings]
+idiomatic_version_file_enable_tools = ["go"]
+
+[tools]
+# Embeds the Windows manifest
+"go:github.com/akavel/rsrc" = "0.10.2"
+
+[tasks.build]
+description = "Build a static binary"
+env = { CGO_ENABLED = "0" }
+run = "go build -o gtnh-daily-updater ."
+
+[tasks.vet]
+description = "Run go vet"
+run = "go vet ./..."
+
+[tasks.test]
+description = "Run all tests"
+run = "go test ./..."
