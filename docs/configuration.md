@@ -45,6 +45,7 @@ gtnh-daily-updater update-all main-client alt-server
 - Mod downloads and cached jars are verified against the SHA256 in the GTNH mod catalog when it lists one; each cached jar keeps its hash in a `.sha256` file beside it
 - Live download progress shows the longest-running file, its size, and the total speed. With `--verbose`, or when output is not a terminal, one line is printed per file instead
 - Logs are written to `<timestamp>.log` in the log directory above, or to the file given with `--log-file`; debug output is always written to the log file regardless of the `-v` flag
+- `<timestamp>.log` files older than 30 days are deleted from the log directory on the next run that logs there. Files with other names are kept
 
 ## GitHub Token
 

@@ -65,7 +65,9 @@ var rootCmd = &cobra.Command{
 
 		if logFile == "" {
 			if logsDir, err := paths.LogsDir(); err == nil {
-				logFile = filepath.Join(logsDir, time.Now().Format("2006-01-02_15-04-05")+".log")
+				now := time.Now()
+				logFile = filepath.Join(logsDir, logging.FileName(now))
+				logging.Prune(logsDir, now)
 			}
 		}
 
