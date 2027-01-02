@@ -16,6 +16,8 @@ func IsGitAvailable() bool {
 }
 
 // gitCommand builds a git command for dir, enabling core.longpaths on Windows.
+// Commits are never signed: a user's global commit.gpgsign would add a slow
+// gpg call, and maybe a passphrase prompt, to each automatic commit.
 func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		if len(args) > 0 && args[0] == "clone" {
@@ -25,6 +27,7 @@ func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 			args = append([]string{"-c", "core.longpaths=true"}, args...)
 		}
 	}
+	args = append([]string{"-c", "commit.gpgsign=false"}, args...)
 	logging.Debugf("git %v (dir=%s)\n", args, dir)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
