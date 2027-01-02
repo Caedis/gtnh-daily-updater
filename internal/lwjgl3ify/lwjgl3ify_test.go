@@ -42,12 +42,12 @@ func TestExtractMultimcZip_ExtractsAllowedPaths(t *testing.T) {
 	}
 
 	writeTestZip(t, zipPath, map[string]string{
-		"mmc-pack.json":                   `{"pack":1}`,
-		"libraries/":                      "",
-		"libraries/lwjgl3ify-forge.jar":   "jarbytes",
-		"patties/":                        "", // wrong prefix
-		"patches/net.minecraft.json":      `{"patch":1}`,
-		"README.txt":                      "ignored",
+		"mmc-pack.json":                    `{"pack":1}`,
+		"libraries/":                       "",
+		"libraries/lwjgl3ify-forge.jar":    "jarbytes",
+		"patties/":                         "", // wrong prefix
+		"patches/net.minecraft.json":       `{"patch":1}`,
+		"README.txt":                       "ignored",
 		"randomdir/should-not-extract.txt": "ignored",
 	})
 
