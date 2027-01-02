@@ -171,34 +171,6 @@ func TestPrimaryFile(t *testing.T) {
 	}
 }
 
-func TestProjectExists(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/found") {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{}`))
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	origBase := baseURL
-	origClient := httpClient
-	baseURL = srv.URL
-	httpClient = srv.Client()
-	defer func() {
-		baseURL = origBase
-		httpClient = origClient
-	}()
-
-	if ok, err := ProjectExists(context.Background(), "found"); err != nil || !ok {
-		t.Errorf("ProjectExists(found) = (%v, %v), want (true, nil)", ok, err)
-	}
-	if ok, err := ProjectExists(context.Background(), "missing"); err != nil || ok {
-		t.Errorf("ProjectExists(missing) = (%v, %v), want (false, nil)", ok, err)
-	}
-}
-
 func TestVersion_FilesHashes(t *testing.T) {
 	body := `{"id":"v1","project_id":"p","version_number":"1.0","version_type":"release","loaders":["forge"],"game_versions":["1.12.2"],"files":[{"url":"http://x/x.jar","filename":"x.jar","primary":true,"hashes":{"sha1":"aa","sha512":"bb"}}]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

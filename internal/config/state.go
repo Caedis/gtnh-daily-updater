@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/caedis/gtnh-daily-updater/internal/fileutil"
 )
 
 const StateFile = ".gtnh-daily-updater.json"
@@ -126,7 +128,7 @@ func (s *LocalState) Save(instanceDir string) error {
 		return fmt.Errorf("marshaling state: %w", err)
 	}
 
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := fileutil.WriteFileAtomic(path, data, 0o644); err != nil {
 		return fmt.Errorf("writing state: %w", err)
 	}
 

@@ -144,3 +144,24 @@ func TestLoadStateWithoutDisplayVersion(t *testing.T) {
 		t.Errorf("DisplayVersion = %q, want empty for a pre-feature state file", loaded.DisplayVersion)
 	}
 }
+
+func TestSaveReplacesFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := (&LocalState{Side: "client"}).Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	// A hard link still shows the old contents only if the file was replaced, not overwritten.
+	old := filepath.Join(dir, "old")
+	if err := os.Link(filepath.Join(dir, StateFile), old); err != nil {
+		t.Skipf("no hard links: %v", err)
+	}
+	if err := (&LocalState{Side: "server"}).Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(old); err != nil || !strings.Contains(string(data), "client") {
+		t.Errorf("old file was overwritten in place: %s, %v", data, err)
+	}
+	if state, err := Load(dir); err != nil || state.Side != "server" {
+		t.Errorf("Load = %+v, %v", state, err)
+	}
+}

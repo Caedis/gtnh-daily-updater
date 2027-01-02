@@ -177,28 +177,6 @@ func PrimaryFile(v Version) (File, error) {
 	return v.Files[0], nil
 }
 
-// ProjectExists checks whether a project slug/ID resolves on Modrinth.
-func ProjectExists(ctx context.Context, project string) (bool, error) {
-	endpoint := fmt.Sprintf("%s/v2/project/%s", baseURL, url.PathEscape(project))
-	req, err := newRequest(ctx, endpoint)
-	if err != nil {
-		return false, err
-	}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return false, fmt.Errorf("checking Modrinth project %s: %w", project, err)
-	}
-	resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-		return true, nil
-	case http.StatusNotFound:
-		return false, nil
-	default:
-		return false, fmt.Errorf("Modrinth API returned HTTP %d for project %s", resp.StatusCode, project)
-	}
-}
-
 func newRequest(ctx context.Context, endpoint string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

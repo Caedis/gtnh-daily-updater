@@ -324,28 +324,3 @@ func (db *AssetsDB) LatestNonPreConfigVersion() string {
 	}
 	return ""
 }
-
-// ResolveConfigDownload finds the download URL for a config version.
-func (db *AssetsDB) ResolveConfigDownload(configVersion string) (url, filename string, isGitHubAPI bool, err error) {
-	for _, v := range db.Config.Versions {
-		if v.VersionTag == configVersion {
-			dl := v.DownloadURL
-			isAPI := strings.HasPrefix(dl, "https://api.github.com/")
-			if isAPI {
-				return v.BrowserDownloadURL, v.Filename, true, nil
-			}
-			return dl, v.Filename, false, nil
-		}
-	}
-	return "", "", false, fmt.Errorf("config version %q not found in assets DB", configVersion)
-}
-
-// ResolveConfigDownloadWithAuth returns the GitHub API URL for authenticated config download.
-func (db *AssetsDB) ResolveConfigDownloadWithAuth(configVersion string) (apiURL, filename string, err error) {
-	for _, v := range db.Config.Versions {
-		if v.VersionTag == configVersion {
-			return v.DownloadURL, v.Filename, nil
-		}
-	}
-	return "", "", fmt.Errorf("config version %q not found in assets DB", configVersion)
-}
