@@ -1054,6 +1054,11 @@ func TestStatus_ResolvesUnpinnedExtraVersionsBeforeDiff(t *testing.T) {
 		t.Fatalf("Save failed: %v", err)
 	}
 
+	if err := os.Mkdir(filepath.Join(instanceDir, "mods"), 0o755); err != nil {
+		t.Fatalf("Mkdir failed: %v", err)
+	}
+	writeTestFile(t, filepath.Join(instanceDir, "mods", "ExtraMod-1.0.0.jar"), "jar")
+
 	server := newUpdaterMockServer(t, mockManifestAndAssets{
 		manifest: map[string]any{
 			"version":        "daily",
@@ -1106,7 +1111,7 @@ func TestStatus_ResolvesUnpinnedExtraVersionsBeforeDiff(t *testing.T) {
 		t.Fatalf("ReadFile failed: %v", err)
 	}
 	text := string(output)
-	if !strings.Contains(text, "0 added, 0 removed, 0 updated, 1 unchanged") {
+	if !strings.Contains(text, "Already up to date.") {
 		t.Fatalf("unexpected status summary output:\n%s", text)
 	}
 }

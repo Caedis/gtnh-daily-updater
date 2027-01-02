@@ -1,9 +1,8 @@
 package updater
 
 import (
-	"io/fs"
-	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -14,45 +13,49 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/fileutil"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
 	"github.com/caedis/gtnh-daily-updater/internal/manifest"
+	"github.com/caedis/gtnh-daily-updater/internal/semver"
 	"github.com/caedis/gtnh-daily-updater/internal/side"
 )
 
-// scanInstalledMods reads the mods directory and matches jar filenames against the
-// assets DB to determine what's actually installed. Returns a map of mod name to
-// InstalledMod. Unmatched jars are silently skipped.
-func scanInstalledMods(modsDir string, filenameIdx map[string][]assets.FilenameMatch, manifestMods map[string]manifest.ModInfo, excludeSet map[string]bool, sideMode string) (map[string]config.InstalledMod, error) {
-	mods := make(map[string]config.InstalledMod)
-	err := filepath.WalkDir(modsDir, func(path string, d fs.DirEntry, err error) error {
+// versionModsDir is the only folder inside mods/ that Forge loads jars from.
+const versionModsDir = "1.7.10"
+
+// listModJars returns the mod files Forge can load, disabled ones included, as
+// slash-separated paths relative to modsDir. Files directly in it come first.
+func listModJars(modsDir string) ([]string, error) {
+	var jars []string
+	for _, dir := range []string{"", versionModsDir} {
+		entries, err := os.ReadDir(filepath.Join(modsDir, dir))
+		if os.IsNotExist(err) {
+			continue
+		}
 		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
+			return nil, err
+		}
+		for _, e := range entries {
+			if _, ok := jarLookupName(e.Name()); ok && !e.IsDir() {
+				jars = append(jars, path.Join(dir, e.Name()))
 			}
-			return err
 		}
-		if d.IsDir() {
-			return nil
-		}
+	}
+	return jars, nil
+}
 
-		fn := d.Name()
-		lookup, ok := jarLookupName(fn)
-		if !ok {
-			return nil
-		}
-
+// scanInstalledMods matches jars, as listed by listModJars, against the assets DB
+// to determine what's actually installed. Returns a map of mod name to
+// InstalledMod. Unmatched jars are silently skipped.
+func scanInstalledMods(jars []string, filenameIdx map[string][]assets.FilenameMatch, manifestMods map[string]manifest.ModInfo, sideMode string) map[string]config.InstalledMod {
+	mods := make(map[string]config.InstalledMod)
+	for _, jar := range jars {
+		lookup, _ := jarLookupName(path.Base(jar))
 		matches := filenameIdx[lookup]
 		if len(matches) == 0 {
-			logging.Debugf("Verbose: unmatched jar skipped during scan: %s\n", fn)
-			return nil
+			logging.Debugf("Verbose: unmatched jar skipped during scan: %s\n", jar)
+			continue
 		}
 
 		// Pick the best match
 		match := pickBestMatch(matches, manifestMods)
-
-		// Skip excluded mods
-		if excludeSet[match.ModName] {
-			logging.Debugf("Verbose: excluded mod skipped during scan: %s\n", match.ModName)
-			return nil
-		}
 
 		// Use manifest side when available (more accurate than assets DB),
 		// and filter using that effective side.
@@ -63,24 +66,39 @@ func scanInstalledMods(modsDir string, filenameIdx map[string][]assets.FilenameM
 		s := side.Parse(modSide)
 		if !s.IncludedIn(sideMode) {
 			logging.Debugf("Verbose: side-filtered mod skipped during scan: %s side=%s side-mode=%s\n", match.ModName, modSide, sideMode)
-			return nil
+			continue
 		}
 
-		mods[match.ModName] = config.InstalledMod{
+		found := config.InstalledMod{
 			Version:     match.Version,
-			Filename:    fn,
+			Filename:    jar,
 			RawFilename: match.RawFilename,
 			Side:        modSide,
 		}
-		logging.Debugf("Verbose: scanned mod %s version=%s filename=%s side=%s\n", match.ModName, match.Version, fn, modSide)
-
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		if other, ok := mods[match.ModName]; ok {
+			if !other.Disabled() && !found.Disabled() {
+				logging.Infof("  Warning: %s is installed twice, remove one of: %s, %s\n", match.ModName, other.Filename, jar)
+			}
+			if !preferJar(found, other, manifestMods[match.ModName].Version) {
+				continue
+			}
+		}
+		mods[match.ModName] = found
+		logging.Debugf("Verbose: scanned mod %s version=%s filename=%s side=%s\n", match.ModName, match.Version, jar, modSide)
 	}
+	return mods
+}
 
-	return mods, nil
+// preferJar reports whether a should be tracked instead of b when both are jars
+// of one mod: the enabled one, then the one at the wanted version, then the newer.
+func preferJar(a, b config.InstalledMod, wanted string) bool {
+	if a.Disabled() != b.Disabled() {
+		return b.Disabled()
+	}
+	if (a.Version == wanted) != (b.Version == wanted) {
+		return a.Version == wanted
+	}
+	return semver.Compare(a.Version, b.Version) > 0
 }
 
 // jarLookupName returns the assets-DB lookup key for an on-disk mod file. It
@@ -162,7 +180,7 @@ func matchesAny(patterns []*regexp.Regexp, s string) bool {
 func detectStaleJars(
 	manifestMods map[string]manifest.ModInfo,
 	scannedMods map[string]config.InstalledMod,
-	diskJars map[string]bool,
+	diskJars []string,
 	db *assets.AssetsDB,
 ) map[string]config.InstalledMod {
 	result := make(map[string]config.InstalledMod)
@@ -190,9 +208,6 @@ func detectStaleJars(
 		}
 	}
 
-	// Sorted jar list for deterministic scanning.
-	jarList := slices.Sorted(maps.Keys(diskJars))
-
 	for _, modName := range unresolved {
 		info := manifestMods[modName]
 		filename, ok := db.FilenameForVersion(modName, info.Version)
@@ -206,11 +221,11 @@ func detectStaleJars(
 		if len(patterns) == 0 {
 			continue
 		}
-		for _, jar := range jarList {
+		for _, jar := range diskJars {
 			if claimedJars[jar] {
 				continue
 			}
-			if matchesAny(patterns, jar) {
+			if matchesAny(patterns, path.Base(jar)) {
 				result[modName] = config.InstalledMod{
 					Version:     "",
 					Filename:    jar,
@@ -225,27 +240,4 @@ func detectStaleJars(
 	}
 
 	return result
-}
-
-func listTopLevelJarFiles(modsDir string) (map[string]bool, error) {
-	files := make(map[string]bool)
-	err := filepath.WalkDir(modsDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return err
-		}
-		if path == modsDir {
-			return nil
-		}
-		if d.IsDir() {
-			return filepath.SkipDir
-		}
-		if _, ok := jarLookupName(d.Name()); ok {
-			files[d.Name()] = true
-		}
-		return nil
-	})
-	return files, err
 }

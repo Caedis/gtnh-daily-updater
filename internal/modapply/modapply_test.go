@@ -201,16 +201,17 @@ func TestApplyJarNameChangesOwner(t *testing.T) {
 func TestApplyFixesFilenames(t *testing.T) {
 	const raw = "Carpenter's Blocks v3.3.8.2.jar"
 	want := fileutil.SanitizeFilename(raw)
-	f := newFixture(t, map[string]string{"mods/legacy.jar": "jar", "mods/custom.jar": "stale"})
+	f := newFixture(t, map[string]string{"mods/legacy.jar": "jar", "mods/custom.jar": "stale", "mods/1.7.10/D-1.jar": "D"})
 	got, err := Apply(t.Context(), f.request("client", map[string]config.InstalledMod{
 		"Carpenters Blocks": {Version: "3.3.8.2", Filename: "legacy.jar", RawFilename: raw},
+		"D":                 {Version: "1", Filename: "1.7.10/D-1.jar", RawFilename: "D-1.jar"},
 		// Stale entries have no version and keep their name.
 		"buildcraft": {Filename: "custom.jar", RawFilename: "buildcraft-7.jar"},
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.wantFiles(map[string]string{"mods/" + want: "jar", "mods/custom.jar": "stale"})
+	f.wantFiles(map[string]string{"mods/" + want: "jar", "mods/custom.jar": "stale", "mods/1.7.10/D-1.jar": "D"})
 	if name := got.Mods["Carpenters Blocks"].Filename; name != want {
 		t.Errorf("Filename = %q, want %q", name, want)
 	}

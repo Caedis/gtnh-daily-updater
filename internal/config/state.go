@@ -39,7 +39,8 @@ type ExtraModSpec struct {
 }
 
 type InstalledMod struct {
-	Version  string `json:"version"`
+	Version string `json:"version"`
+	// Filename is the slash-separated path of the jar relative to mods/.
 	Filename string `json:"filename"`
 	Side     string `json:"side"`
 	// RawFilename is the canonical assets-DB filename, before cross-OS

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -232,7 +233,7 @@ func (s *swap) fixFilenames(mods map[string]config.InstalledMod) {
 		if installed.RawFilename == "" || installed.Filename == "" || installed.Version == "" {
 			continue
 		}
-		want := diskName(installed.RawFilename, installed.Disabled())
+		want := path.Join(path.Dir(installed.Filename), diskName(installed.RawFilename, installed.Disabled()))
 		if want == installed.Filename {
 			continue
 		}

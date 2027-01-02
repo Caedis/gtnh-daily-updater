@@ -1,8 +1,10 @@
 package updater
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/caedis/gtnh-daily-updater/internal/assets"
@@ -25,61 +27,46 @@ func TestPickBestMatch(t *testing.T) {
 	}
 }
 
-func TestListTopLevelJarFiles(t *testing.T) {
+func TestListModJars(t *testing.T) {
 	modsDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(modsDir, "top.jar"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("WriteFile failed: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(modsDir, "note.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("WriteFile failed: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(modsDir, "nested"), 0o755); err != nil {
-		t.Fatalf("MkdirAll failed: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(modsDir, "nested", "inner.jar"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("WriteFile failed: %v", err)
+	for _, name := range []string{"on.jar", "off.jar.disabled", "note.txt", "off.txt.disabled", "1.7.10/v.jar", "backup/b.jar"} {
+		file := filepath.Join(modsDir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, file, "x")
 	}
 
-	files, err := listTopLevelJarFiles(modsDir)
+	jars, err := listModJars(modsDir)
 	if err != nil {
-		t.Fatalf("listTopLevelJarFiles failed: %v", err)
+		t.Fatal(err)
 	}
-
-	if len(files) != 1 || !files["top.jar"] {
-		t.Fatalf("unexpected top-level jar files: %+v", files)
+	if want := []string{"off.jar.disabled", "on.jar", "1.7.10/v.jar"}; !slices.Equal(jars, want) {
+		t.Errorf("jars = %q, want %q", jars, want)
+	}
+	if jars, err := listModJars(filepath.Join(modsDir, "missing")); err != nil || len(jars) != 0 {
+		t.Errorf("missing mods directory: %q, %v", jars, err)
 	}
 }
 
-func TestListTopLevelJarFilesIncludesDisabled(t *testing.T) {
-	modsDir := t.TempDir()
-	for _, fn := range []string{"on.jar", "off.jar.disabled", "note.txt", "off.txt.disabled"} {
-		if err := os.WriteFile(filepath.Join(modsDir, fn), []byte("x"), 0o644); err != nil {
-			t.Fatalf("WriteFile(%s) failed: %v", fn, err)
-		}
-	}
-
-	files, err := listTopLevelJarFiles(modsDir)
+func modJars(t *testing.T, modsDir string) []string {
+	t.Helper()
+	jars, err := listModJars(modsDir)
 	if err != nil {
-		t.Fatalf("listTopLevelJarFiles failed: %v", err)
+		t.Fatal(err)
 	}
-
-	if len(files) != 2 || !files["on.jar"] || !files["off.jar.disabled"] {
-		t.Fatalf("unexpected top-level jar files: %+v", files)
-	}
+	return jars
 }
 
 func TestScanInstalledMods(t *testing.T) {
 	modsDir := t.TempDir()
-	for _, fn := range []string{"a.jar", "b.jar", "c.jar", "dup.jar", "unmatched.jar"} {
+	for _, fn := range []string{"b.jar", "c.jar", "dup.jar", "unmatched.jar"} {
 		if err := os.WriteFile(filepath.Join(modsDir, fn), []byte("x"), 0o644); err != nil {
 			t.Fatalf("WriteFile(%s) failed: %v", fn, err)
 		}
 	}
 
 	filenameIdx := map[string][]assets.FilenameMatch{
-		"a.jar": {
-			{ModName: "excluded-mod", Version: "1.0.0", Side: "BOTH"},
-		},
 		"b.jar": {
 			{ModName: "server-only", Version: "1.0.0", Side: "SERVER"},
 		},
@@ -97,22 +84,10 @@ func TestScanInstalledMods(t *testing.T) {
 		"client-mod":         {Version: "1.0.0", Side: "CLIENT"},
 	}
 
-	mods, err := scanInstalledMods(
-		modsDir,
-		filenameIdx,
-		manifestMods,
-		map[string]bool{"excluded-mod": true},
-		"client",
-	)
-	if err != nil {
-		t.Fatalf("scanInstalledMods failed: %v", err)
-	}
+	mods := scanInstalledMods(modJars(t, modsDir), filenameIdx, manifestMods, "client")
 
 	if len(mods) != 2 {
 		t.Fatalf("expected 2 installed mods, got %d (%+v)", len(mods), mods)
-	}
-	if _, ok := mods["excluded-mod"]; ok {
-		t.Fatalf("excluded mod should not be present")
 	}
 	if _, ok := mods["server-only"]; ok {
 		t.Fatalf("server-only mod should not be present in client mode")
@@ -137,10 +112,7 @@ func TestScanInstalledModsDetectsDisabled(t *testing.T) {
 		},
 	}
 
-	mods, err := scanInstalledMods(modsDir, filenameIdx, nil, nil, "client")
-	if err != nil {
-		t.Fatalf("scanInstalledMods failed: %v", err)
-	}
+	mods := scanInstalledMods(modJars(t, modsDir), filenameIdx, nil, "client")
 
 	got, ok := mods["client-mod"]
 	if !ok {
@@ -301,7 +273,7 @@ func TestDetectStaleJars(t *testing.T) {
 		"somemod-1.9.9.jar":                  true,
 	}
 
-	result := detectStaleJars(manifestMods, map[string]config.InstalledMod{}, diskJars, db)
+	result := detectStaleJars(manifestMods, map[string]config.InstalledMod{}, slices.Sorted(maps.Keys(diskJars)), db)
 
 	if len(result) != 4 {
 		t.Fatalf("expected 4 stale jars, got %d: %+v", len(result), result)
@@ -340,7 +312,7 @@ func TestDetectStaleJarsNoDoubleClaim(t *testing.T) {
 		"zzz-mod-CUSTOM.jar": true,
 	}
 
-	result := detectStaleJars(manifestMods, map[string]config.InstalledMod{}, diskJars, db)
+	result := detectStaleJars(manifestMods, map[string]config.InstalledMod{}, slices.Sorted(maps.Keys(diskJars)), db)
 	// Only zzz-mod (comes last alphabetically → first in reverse order) should match.
 	if _, ok := result["zzz-mod"]; !ok {
 		t.Errorf("expected zzz-mod to claim the jar")
@@ -365,7 +337,7 @@ func TestDetectStaleJarsAlreadyScanned(t *testing.T) {
 		"mymod": {Version: "1.0.0", Filename: "mymod-1.0.0.jar"},
 	}
 
-	result := detectStaleJars(manifestMods, scannedMods, diskJars, db)
+	result := detectStaleJars(manifestMods, scannedMods, slices.Sorted(maps.Keys(diskJars)), db)
 	if len(result) != 0 {
 		t.Errorf("expected no stale jars when mod already scanned, got %+v", result)
 	}
@@ -389,10 +361,7 @@ func TestScanInstalledModsUsesManifestSideForFiltering(t *testing.T) {
 		"external-mod": {Version: "1.2.3", Side: "CLIENT"},
 	}
 
-	mods, err := scanInstalledMods(modsDir, filenameIdx, manifestMods, nil, "client")
-	if err != nil {
-		t.Fatalf("scanInstalledMods failed: %v", err)
-	}
+	mods := scanInstalledMods(modJars(t, modsDir), filenameIdx, manifestMods, "client")
 
 	got, ok := mods["external-mod"]
 	if !ok {

@@ -3,17 +3,15 @@ package updater
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"time"
 
-	"github.com/caedis/gtnh-daily-updater/internal/assets"
 	"github.com/caedis/gtnh-daily-updater/internal/config"
 	"github.com/caedis/gtnh-daily-updater/internal/fileutil"
 	"github.com/caedis/gtnh-daily-updater/internal/gitconfigs"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
-	"github.com/caedis/gtnh-daily-updater/internal/manifest"
 )
 
 // Init initializes tracking for an existing GTNH installation.
@@ -51,12 +49,10 @@ func initInstance(ctx context.Context, instanceDir, side, configVersion, mode, g
 	}
 	logging.Debugf("Verbose: init start instance=%q side=%s mode=%s config-version=%q\n", instanceDir, side, resolvedMode, configVersion)
 
-	logging.Infoln("Fetching assets database...")
-	db, err := assets.Fetch(ctx)
+	m, db, err := fetchManifestAndAssets(ctx, resolvedMode)
 	if err != nil {
-		return fmt.Errorf("fetching assets DB: %w", err)
+		return err
 	}
-	logging.Debugf("Verbose: assets DB loaded mods=%d config-versions=%d\n", len(db.Mods), len(db.Config.Versions))
 
 	if backup {
 		logging.Infoln("Backing up mods directory...")
@@ -65,76 +61,38 @@ func initInstance(ctx context.Context, instanceDir, side, configVersion, mode, g
 		}
 	}
 
-	// Build reverse index: filename -> mod matches
 	logging.Infoln("Scanning mods directory...")
-	filenameIdx := db.BuildFilenameIndex()
-
 	modsDir := filepath.Join(gameDir, "mods")
-	// Fetch latest manifest to help disambiguate and for the manifest date
-	logging.Infof("Fetching latest %s manifest...\n", resolvedMode)
-	m, err := manifest.Fetch(ctx, resolvedMode)
-	if err != nil {
-		return fmt.Errorf("fetching manifest: %w", err)
-	}
-	logging.Debugf("Verbose: manifest fetched updated=%s config=%s\n", m.LastUpdated, m.Config)
-	if err := m.ResolveNames(db.NameForID); err != nil {
-		return err
-	}
-	allManifestMods := m.Mods
-
-	// Build exclude set to skip excluded mods during init
-	excludeSet := make(map[string]bool)
-	if existingState != nil {
-		for _, name := range existingState.ExcludeMods {
-			excludeSet[name] = true
-		}
-	}
-
-	mods, err := scanInstalledMods(modsDir, filenameIdx, allManifestMods, excludeSet, side)
+	jars, err := listModJars(modsDir)
 	if err != nil {
 		return fmt.Errorf("scanning mods directory: %w", err)
 	}
+	filenameIdx := db.BuildFilenameIndex()
+	mods := scanInstalledMods(jars, filenameIdx, m.Mods, side)
 	logging.Debugf("Verbose: identified %d tracked mods from mods directory\n", len(mods))
 
 	// Remove jar files for excluded mods
-	if len(excludeSet) > 0 {
-		allMods, err := scanInstalledMods(modsDir, filenameIdx, allManifestMods, nil, side)
-		if err != nil {
-			return fmt.Errorf("scanning mods for excluded jars: %w", err)
-		}
-		for name, installed := range allMods {
-			if !excludeSet[name] || installed.Filename == "" {
+	if existingState != nil {
+		canonicalizeStateNames(existingState, m)
+		for _, name := range existingState.ExcludeMods {
+			installed, ok := mods[name]
+			if !ok {
 				continue
 			}
-			jarPath := filepath.Join(modsDir, installed.Filename)
-			if err := os.Remove(jarPath); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(filepath.Join(modsDir, installed.Filename)); err != nil && !os.IsNotExist(err) {
 				return fmt.Errorf("removing excluded mod %s: %w", name, err)
 			}
+			delete(mods, name)
 			logging.Infof("  - Removed excluded mod %s (%s)\n", name, installed.Filename)
 		}
 	}
 
 	// Collect unmatched jars for reporting
 	var unmatched []string
-	err = filepath.WalkDir(modsDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return err
+	for _, jar := range jars {
+		if name, _ := jarLookupName(path.Base(jar)); len(filenameIdx[name]) == 0 {
+			unmatched = append(unmatched, jar)
 		}
-		if d.IsDir() || filepath.Ext(d.Name()) != ".jar" {
-			return nil
-		}
-		fn := d.Name()
-		if len(filenameIdx[fn]) == 0 {
-			unmatched = append(unmatched, fn)
-		}
-
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("scanning mods directory: %w", err)
 	}
 
 	// Initialize git-backed config tracking

@@ -19,6 +19,13 @@
 - On Prism/MultiMC layouts, game files are resolved under `<instance-dir>/.minecraft/`
 - On server/other layouts, game files are resolved directly under `<instance-dir>/`
 
+## Working Out Changes
+
+- `update`, `update --dry-run` and `status` use the same check, so they agree. The exception is `--latest`, which `status` does not support: it compares with the versions the manifest pins. The check looks at the jars on disk, not only at the state file, and `status` changes nothing
+- An instance is up to date when its mods, config version and lwjgl3ify launcher library match the target build. A newer build that changes none of them does not count as an update
+- Only jars Forge loads count as installed: those in `mods/` and `mods/1.7.10/`. To keep a mod out, use `exclude` or disable it in the launcher; moving its jar to another folder makes the next update add it again
+- If two enabled jars of the same mod are found, both files are named in a warning. Remove one of them, as Forge does not start with duplicates
+
 ## Applying Mod Changes
 
 - All changed jars, and the launcher library when needed, are downloaded to `<game-dir>/.gtnh-mods-tmp/` before any installed file is touched. If a download fails, the installed mods stay as they were

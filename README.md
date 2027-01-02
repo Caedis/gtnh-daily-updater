@@ -69,7 +69,7 @@ To build it yourself, see [Building from Source](docs/building.md).
 | --- | --- |
 | `install` | Download a daily build into an empty directory and track it |
 | `init` | Start tracking an existing instance |
-| `status` | Compare local state with the latest manifest |
+| `status` | Show what an update would change |
 | `update` | Update a single instance |
 | `update-all <profile> [profile...]` | Update multiple saved profiles sequentially |
 | `update-resource-packs` | Update only the client resource packs |

@@ -138,21 +138,13 @@ func refreshTrackedMods(state *config.LocalState, db *assets.AssetsDB, m *manife
 	logging.Infoln("Scanning mods directory...")
 	allManifestMods := m.Mods
 
-	filenameIdx := db.BuildFilenameIndex()
-	// Do not apply excludes during refresh. Excluded manifest mods still need to
-	// be detected on disk so diff can mark them as Removed and delete their jars.
-	scannedMods, err := scanInstalledMods(modsDir, filenameIdx, allManifestMods, nil, state.Side)
+	jars, err := listModJars(modsDir)
 	if err != nil {
 		return fmt.Errorf("scanning mods directory: %w", err)
 	}
-
-	// Preserve previously tracked mods when their recorded jar still exists on
-	// disk but scan couldn't identify them. This covers versions fetched via
-	// --latest that are newer than the assets DB index.
-	diskFiles, err := listTopLevelJarFiles(modsDir)
-	if err != nil {
-		return fmt.Errorf("scanning mods directory: %w", err)
-	}
+	// Excluded mods are included, so diff can mark them as Removed and their jars
+	// get deleted.
+	scannedMods := scanInstalledMods(jars, db.BuildFilenameIndex(), allManifestMods, state.Side)
 
 	// Don't preserve an old mod identity if its jar was already claimed by
 	// another identity during the scan, e.g. after a manifest mod rename.
@@ -163,12 +155,15 @@ func refreshTrackedMods(state *config.LocalState, db *assets.AssetsDB, m *manife
 		}
 	}
 
+	// Preserve previously tracked mods when their recorded jar still exists on
+	// disk but scan couldn't identify them. This covers versions fetched via
+	// --latest that are newer than the assets DB index.
 	for _, modName := range slices.Sorted(maps.Keys(state.Mods)) {
 		installed := state.Mods[modName]
 		if _, already := scannedMods[modName]; already {
 			continue
 		}
-		if installed.Filename == "" || !diskFiles[installed.Filename] {
+		if installed.Filename == "" || !slices.Contains(jars, installed.Filename) {
 			continue
 		}
 		if claimedFiles[installed.Filename] {
@@ -182,7 +177,7 @@ func refreshTrackedMods(state *config.LocalState, db *assets.AssetsDB, m *manife
 	// Detect stale jars: manifest mods still unresolved that have a renamed or
 	// custom-version jar on disk. Pattern-match their expected filename against
 	// unclaimed disk jars so they can be replaced later.
-	maps.Copy(scannedMods, detectStaleJars(allManifestMods, scannedMods, diskFiles, db))
+	maps.Copy(scannedMods, detectStaleJars(allManifestMods, scannedMods, jars, db))
 
 	state.Mods = scannedMods
 	logging.Debugf("Verbose: scanned installed mods=%d\n", len(scannedMods))
