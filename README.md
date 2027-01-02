@@ -16,6 +16,7 @@ Always make a full instance backup before first using this program
 - Updates mods to manifest-pinned versions (`update`)
 - Updates the active language pack on daily clients. Files included in the official translation ZIP replace local copies, including local edits.
 - Checks the release marked Latest in GTNH-Guide-Pack for client guide updates, even when the mods and configs are up to date. Keeps the installed guide if that release targets a different GTNH version. Guide downloads are cached alongside mods.
+- Installs the packed default quests (`config/betterquesting/DefaultQuests.json.gz`) from the pack release matching the installed config version, replacing local edits. Only the needed parts of the release ZIP are downloaded.
 - Optional `--latest` mode to use newest non-pre releases when available (Only use if you know what you are doing). Mods stay on the source the manifest pins, e.g. the GTNH fork rather than upstream
 - Tracks config files with a local git branch; merges pack updates automatically (pack wins on conflicts)
 - Supports excluded mods and user-defined extra mods
@@ -251,7 +252,8 @@ gtnh-daily-updater update-all main-client alt-server
 - On server/other layouts, game files are resolved directly under `<instance-dir>/`
 - Config files are tracked in a git repo at `<game-dir>/.gtnh-configs/` on a `local` branch; pack updates are applied via `git merge -X theirs` (pack wins on conflicts)
 - Tracked items: `config/`, `journeymap/` (preserving `data/`), `resourcepacks/` (client only), `serverutilities/`, `servers.json` (client only)
-- The repo skips locale and guide files that the release build adds on top of the pack tag (`config/txloader/load/*/lang/`, `config/txloader/load/*/guidenh/`, `config/guidenh/DefaultGuide.zip`) unless the pack tag tracks them; the files stay on disk, and an older repo untracks them on the next `update`
+- The repo skips locale, guide and packed quest files that the release build adds on top of the pack tag (`config/txloader/load/*/lang/`, `config/txloader/load/*/guidenh/`, `config/guidenh/DefaultGuide.zip`, `config/betterquesting/DefaultQuests.json.gz`) unless the pack tag tracks them; the files stay on disk, and an older repo untracks them on the next `update`
+- When `DefaultQuests.json.gz` is installed, the split files in `config/betterquesting/DefaultQuests/` are kept identical to the pack tag; BetterQuesting prefers the packed file
 - `config diff` shows your changes relative to the pack version (`git diff <configVersion>..local`)
 - `config diff "GregTech/Pollution.cfg"` shows diff for a specific file (also accepts `config/GregTech/Pollution.cfg`)
 - Config tracking requires git; config updates are skipped gracefully if git is unavailable or the repo hasn't been initialized yet

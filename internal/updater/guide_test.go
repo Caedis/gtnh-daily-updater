@@ -19,9 +19,10 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/manifest"
 )
 
-// TestMain keeps Run tests off the network; guide tests opt in with enableGuideLookup.
+// TestMain keeps Run tests off the network; guide and quest tests set their own URLs.
 func TestMain(m *testing.M) {
 	guideReleaseURL = ":" // fails to parse
+	packReleaseURL = ":"
 	os.Exit(m.Run())
 }
 

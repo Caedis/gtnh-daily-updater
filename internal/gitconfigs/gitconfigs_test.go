@@ -1091,3 +1091,62 @@ func TestApplyUpdateRetriesFailedConfigSwap(t *testing.T) {
 		}
 	}
 }
+
+// TestPackedQuestsKeepSplitFilesComplete covers instances installed from a release without the split quest files.
+func TestPackedQuestsKeepSplitFilesComplete(t *testing.T) {
+	ctx := context.Background()
+	gameDir := t.TempDir()
+	repoDir := ConfigRepoDir(gameDir)
+	origin := t.TempDir()
+	gitInit(t, origin)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if err := runGit(ctx, dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quest := func(name string) string { return filepath.Join(filepath.FromSlash(defaultQuestsDir), name) }
+
+	writeFile(t, filepath.Join(origin, quest("same.json")), "1")
+	writeFile(t, filepath.Join(origin, quest("changed.json")), "1")
+	git(origin, "add", "-A")
+	git(origin, "commit", "-m", "v1")
+	git(origin, "tag", "v1")
+	git(gameDir, "clone", "--branch", "v1", origin, repoDir)
+	git(repoDir, "config", "user.name", "t")
+	git(repoDir, "config", "user.email", "t@t")
+	git(repoDir, "config", "commit.gpgsign", "false")
+	git(repoDir, "checkout", "-b", LocalBranch)
+
+	// An older updater committed the archive and the missing split files.
+	archive := filepath.FromSlash(DefaultQuestsArchivePath)
+	writeFile(t, filepath.Join(gameDir, archive), "packed")
+	writeFile(t, filepath.Join(repoDir, archive), "packed")
+	git(repoDir, "rm", "-r", defaultQuestsDir)
+	git(repoDir, "add", "-A")
+	git(repoDir, "commit", "-m", "old init")
+
+	writeFile(t, filepath.Join(origin, quest("changed.json")), "2")
+	writeFile(t, filepath.Join(origin, quest("new.json")), "2")
+	git(origin, "add", "-A")
+	git(origin, "commit", "-m", "v2")
+	git(origin, "tag", "v2")
+
+	if err := Snapshot(ctx, gameDir, "server", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runGitOutput(ctx, repoDir, "diff", "--name-only", "v1", "HEAD", "--", "config")
+	if err != nil || strings.TrimSpace(out) != "" {
+		t.Fatalf("config drift after snapshot = %q, %v; want none", out, err)
+	}
+	if err := ApplyUpdate(ctx, gameDir, "server", "v1", "v2"); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		quest("same.json"): "1", quest("changed.json"): "2", quest("new.json"): "2", archive: "packed",
+	} {
+		if got, err := os.ReadFile(filepath.Join(gameDir, path)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", path, got, err, want)
+		}
+	}
+}

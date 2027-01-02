@@ -23,16 +23,21 @@ const (
 const defaultGuideConfigPath = "guidenh/DefaultGuide.zip"
 const DefaultGuidePath = "config/" + defaultGuideConfigPath
 
+// DefaultQuestsArchivePath is the packed form of defaultQuestsDir that releases ship instead.
+const DefaultQuestsArchivePath = defaultQuestsDir + ".json.gz"
+const defaultQuestsDir = "config/betterquesting/DefaultQuests"
+
 // gitignoreEntries are paths the config repo should never track (churning logs).
 var gitignoreEntries = []string{
 	"journeymap/journeymap.log",
 }
 
-// assemblerExcludeEntries are paths the release assembler adds on top of the modpack tag (locale packs, guides).
+// assemblerExcludeEntries are paths the release assembler adds on top of the modpack tag (locale packs, guides, packed quests).
 var assemblerExcludeEntries = []string{
 	"config/txloader/load/*/lang/",
 	"config/txloader/load/*/guidenh/",
 	DefaultGuidePath,
+	DefaultQuestsArchivePath,
 }
 
 // ConfigRepoDir returns the path to the git repo inside gameDir.
@@ -121,6 +126,7 @@ func Init(ctx context.Context, instanceDir, gameDir, side, configVersion string)
 	if err := runGit(ctx, repoDir, "add", "-A"); err != nil {
 		return fmt.Errorf("staging files: %w", err)
 	}
+	resetDefaultQuests(ctx, repoDir, configVersion)
 	logStagedDiff(ctx, repoDir)
 	msg := fmt.Sprintf("Local state at init (%s)", configVersion)
 	if err := runGit(ctx, repoDir, "commit", "--allow-empty", "-m", msg); err != nil {
@@ -156,6 +162,7 @@ func Snapshot(ctx context.Context, gameDir, side, configVersion string) error {
 	if err := runGit(ctx, repoDir, "add", "-A"); err != nil {
 		return fmt.Errorf("staging files: %w", err)
 	}
+	resetDefaultQuests(ctx, repoDir, configVersion)
 	logStagedDiff(ctx, repoDir)
 	if err := runGit(ctx, repoDir, "commit", "--allow-empty", "-m", "Snapshot player changes"); err != nil {
 		return fmt.Errorf("committing snapshot: %w", err)
@@ -389,6 +396,22 @@ func untrackAssemblerFiles(ctx context.Context, repoDir, configVersion string) {
 		return
 	}
 	logging.Debugf("Verbose: gitconfigs untracked %d assembler-added file(s)\n", len(untrack))
+}
+
+// resetDefaultQuests restores the pack's split quest files when the instance uses the packed archive.
+func resetDefaultQuests(ctx context.Context, repoDir, configVersion string) {
+	// Releases omit the split files. Recording that as a deletion would make
+	// every pack edit to them a conflict and leave the instance a partial set.
+	if configVersion == "" || !fileExists(filepath.Join(repoDir, filepath.FromSlash(DefaultQuestsArchivePath))) {
+		return
+	}
+	err := ensureTagFetched(ctx, repoDir, configVersion)
+	if err == nil {
+		err = runGit(ctx, repoDir, "restore", "--source="+configVersion+"^{commit}", "--staged", "--worktree", "--", defaultQuestsDir)
+	}
+	if err != nil {
+		logging.Infof("  Warning: could not restore default quest files from %s: %v\n", configVersion, err)
+	}
 }
 
 // resolveRemainingConflicts handles conflict types left over by `merge -X theirs`
