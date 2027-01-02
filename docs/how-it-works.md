@@ -3,6 +3,7 @@
 ## What Gets Updated
 
 - **Mods** are updated to the versions the manifest pins. With `--latest`, the newest non-pre releases are used when available (only use this if you know what you are doing). Mods stay on the source the manifest pins, e.g. the GTNH fork rather than upstream.
+- **lwjgl3ify launcher library**: the lwjgl3ify files outside `mods/` are kept at the version of the installed mod, and installed again if an earlier update could not finish them.
 - **Configs** are merged using git, see [Config Tracking](#config-tracking).
 - **Language pack**: the active language pack is updated on daily clients. Files included in the official translation ZIP replace local copies, including local edits.
 - **Client guide**: the release marked Latest in GTNH-Guide-Pack is checked even when the mods and configs are up to date. The installed guide is kept if that release targets a different GTNH version. Guide downloads are cached alongside mods.
@@ -14,8 +15,16 @@
 
 - Local state is stored at `<instance-dir>/.gtnh-daily-updater.json`
 - That state records `display_version`, the pack version as shown in game, so the next run can report what you upgraded from; instances updated before it existed fall back to the config version once
+- `launcher_library_version` records the installed lwjgl3ify launcher library; if it is missing, a library that is already there is assumed to match
 - On Prism/MultiMC layouts, game files are resolved under `<instance-dir>/.minecraft/`
 - On server/other layouts, game files are resolved directly under `<instance-dir>/`
+
+## Applying Mod Changes
+
+- All changed jars, and the launcher library when needed, are downloaded to `<game-dir>/.gtnh-mods-tmp/` before any installed file is touched. If a download fails, the installed mods stay as they were
+- If replacing the jars fails partway, e.g. because the game is still running, the previous jars are put back
+- Mods disabled in the launcher (`.jar.disabled`) stay disabled when they are updated
+- The installed mods are saved to the state file before configs are merged, so a failed config merge is retried on the next run without downloading the mods again
 
 ## Config Tracking
 

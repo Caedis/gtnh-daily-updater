@@ -22,6 +22,8 @@ type LocalState struct {
 	TranslationRelease  string `json:"translation_release,omitempty"`
 	DefaultGuideRelease string `json:"default_guide_release,omitempty"`
 	DefaultGuideSHA256  string `json:"default_guide_sha256,omitempty"`
+	// LauncherLibraryVersion is the installed lwjgl3ify launcher library, empty if unknown.
+	LauncherLibraryVersion string `json:"launcher_library_version,omitempty"`
 	// DefaultQuestsVersion is the config version whose packed quests were installed.
 	DefaultQuestsVersion string                  `json:"default_quests_version,omitempty"`
 	Mods                 map[string]InstalledMod `json:"mods"`
@@ -47,6 +49,15 @@ type InstalledMod struct {
 	// re-downloading a duplicate. Empty for jars with no known canonical name
 	// (e.g. user-added or pre-migration state).
 	RawFilename string `json:"raw_filename,omitempty"`
+}
+
+// DisabledSuffix is appended to mod filenames by Prism/MultiMC to disable a mod
+// without deleting it (e.g. "SomeMod-1.2.3.jar.disabled").
+const DisabledSuffix = ".disabled"
+
+// Disabled reports whether the mod's jar on disk is disabled.
+func (m InstalledMod) Disabled() bool {
+	return strings.HasSuffix(m.Filename, ".jar"+DisabledSuffix)
 }
 
 // Load reads the local state from the instance directory.

@@ -1733,9 +1733,7 @@ func TestConfigUpdateWithoutGitAllowsVersionStamp(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	state := &config.LocalState{ConfigVersion: "2.9.0"}
 	result := &UpdateResult{}
-	if err := snapshotAndUpdateConfigsIfNeeded(t.Context(), state, t.TempDir(), result, func(err error) error {
-		return err
-	}, "2.10.0"); err != nil {
+	if err := snapshotAndUpdateConfigsIfNeeded(t.Context(), state, t.TempDir(), result, "2.10.0"); err != nil {
 		t.Fatal(err)
 	}
 	if result.ConfigSkipped {

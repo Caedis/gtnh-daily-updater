@@ -2,6 +2,7 @@ package updater
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 
 	"github.com/caedis/gtnh-daily-updater/internal/config"
@@ -10,6 +11,7 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/github"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
 	"github.com/caedis/gtnh-daily-updater/internal/manifest"
+	"github.com/caedis/gtnh-daily-updater/internal/modapply"
 )
 
 // Run performs the full update flow.
@@ -34,8 +36,6 @@ func Run(ctx context.Context, opts Options) (*UpdateResult, error) {
 
 	gameDir := config.GameDir(opts.InstanceDir)
 	modsDir := filepath.Join(gameDir, "mods")
-
-	rollback := func(cause error) error { return cause }
 
 	if err := refreshTrackedMods(state, db, m, modsDir); err != nil {
 		return nil, err
@@ -94,7 +94,9 @@ func Run(ctx context.Context, opts Options) (*UpdateResult, error) {
 		Unchanged:        unchanged,
 	}
 
-	if !opts.Force && !opts.DryRun && result.Added == 0 && result.Removed == 0 && result.Updated == 0 && state.ConfigVersion == effectiveConfigVersion {
+	libraryVersion, updateLibrary := modapply.LibraryUpdate(opts.InstanceDir, state.Side, state.LauncherLibraryVersion, changes)
+
+	if !opts.Force && !opts.DryRun && !updateLibrary && result.Added == 0 && result.Removed == 0 && result.Updated == 0 && state.ConfigVersion == effectiveConfigVersion {
 		if gitconfigs.IsGitAvailable() {
 			if err := gitconfigs.RecoverPendingUpdate(ctx, gameDir, state.ConfigVersion); err != nil {
 				return nil, err
@@ -106,6 +108,12 @@ func Run(ctx context.Context, opts Options) (*UpdateResult, error) {
 		// persistUpdatedState, so a pre-feature instance would otherwise stay on
 		// the empty fallback forever despite having its configs re-stamped.
 		recordDisplayVersionIfChanged(opts.InstanceDir, state, displayVersion.Long)
+		if state.LauncherLibraryVersion != libraryVersion {
+			state.LauncherLibraryVersion = libraryVersion
+			if err := state.Save(opts.InstanceDir); err != nil {
+				logging.Infof("  Warning: saving launcher library version failed: %v\n", err)
+			}
+		}
 		logging.Infoln("Already up to date.")
 		result.DefaultQuestsError = refreshDefaultQuests(ctx, opts, gameDir, state)
 		result.DefaultGuideError = refreshDefaultGuide(ctx, opts, gameDir, state, effectiveConfigVersion)
@@ -116,40 +124,45 @@ func Run(ctx context.Context, opts Options) (*UpdateResult, error) {
 
 	if opts.DryRun {
 		printDryRun(changes)
+		if updateLibrary {
+			logging.Infof("  ~ lwjgl3ify launcher library -> %s\n", libraryVersion)
+		}
 		return result, nil
 	}
 
-	needsDownload := selectDownloadChanges(changes)
-	downloads, err := resolveDownloadsForChanges(ctx, needsDownload, db, opts, extraDownloads, latestDownloads, state.Mods)
+	downloads, err := resolveDownloadsForChanges(ctx, changes, db, opts, extraDownloads, latestDownloads)
 	if err != nil {
 		return nil, err
 	}
+	applied, err := modapply.Apply(ctx, modapply.Request{
+		InstanceDir:    opts.InstanceDir,
+		GameDir:        gameDir,
+		Side:           state.Side,
+		Changes:        changes,
+		Downloads:      downloads,
+		Installed:      state.Mods,
+		LibraryVersion: state.LauncherLibraryVersion,
+		Concurrency:    opts.Concurrency,
+		GithubToken:    opts.GithubToken,
+		CacheDir:       resolveCacheDirectory(opts),
+		OnProgress:     newProgressPrinter(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Saved before the config merge, so a failure there leaves the state matching mods/.
+	state.Mods = applied.Mods
+	state.LauncherLibraryVersion = applied.LibraryVersion
+	if err := state.Save(opts.InstanceDir); err != nil {
+		return nil, fmt.Errorf("saving state: %w", err)
+	}
 
-	if err := ensureModsDir(modsDir, rollback); err != nil {
-		return nil, err
-	}
-	// Migrate any tracked jar whose on-disk name no longer matches the current
-	// sanitization of its canonical filename (e.g. after a sanitization-rule
-	// change). Renaming in place avoids re-downloading a duplicate. Done only on
-	// a real run — never under --dry-run, which must not touch the filesystem.
-	reconcileSanitizedFilenames(state.Mods, modsDir)
-	if err := removeOutdatedJars(changes, state.Mods, modsDir, rollback); err != nil {
-		return nil, err
-	}
-
-	cacheDir := resolveCacheDirectory(opts)
-	if err := downloadMods(ctx, downloads, needsDownload, modsDir, opts, cacheDir, rollback); err != nil {
-		return nil, err
-	}
-	if err := updateLwjgl3ifyIfNeeded(ctx, changes, state.Side, opts, rollback); err != nil {
-		return nil, err
-	}
-	if err := snapshotAndUpdateConfigsIfNeeded(ctx, state, gameDir, result, rollback, effectiveConfigVersion); err != nil {
+	if err := snapshotAndUpdateConfigsIfNeeded(ctx, state, gameDir, result, effectiveConfigVersion); err != nil {
 		return nil, err
 	}
 	// After the config merge, which restores the pack's default version lines.
 	stampVersionIfNeeded(opts.InstanceDir, gameDir, displayVersion, opts, result)
-	if err := persistUpdatedState(ctx, state, changes, m, mode, opts, db, extraDownloads, latestDownloads, rollback, effectiveConfigVersion, displayVersion.Long, result); err != nil {
+	if err := persistUpdatedState(opts.InstanceDir, state, m, mode, effectiveConfigVersion, displayVersion.Long, result); err != nil {
 		return nil, err
 	}
 	result.DefaultQuestsError = refreshDefaultQuests(ctx, opts, gameDir, state)

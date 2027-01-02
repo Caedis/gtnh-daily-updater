@@ -1,7 +1,6 @@
 package updater
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -227,12 +226,9 @@ func TestPersistUpdatedStateStoresDisplayVersion(t *testing.T) {
 	tmp := t.TempDir()
 	state := &config.LocalState{Side: "server", ConfigVersion: "cfg-old", Mods: map[string]config.InstalledMod{}}
 	m := &manifest.DailyManifest{LastUpdated: "2026-07-28T13:58:48.371055+00:00"}
-	db := &assets.AssetsDB{LatestDaily: 648}
 	result := &UpdateResult{}
-	rollback := func(err error) error { return err }
 
-	err := persistUpdatedState(context.Background(), state, nil, m, manifest.ModeDaily,
-		Options{InstanceDir: tmp}, db, nil, nil, rollback,
+	err := persistUpdatedState(tmp, state, m, manifest.ModeDaily,
 		"cfg-new", "2.9.x (Daily 648) - 2026-07-28", result)
 	if err != nil {
 		t.Fatalf("persistUpdatedState: %v", err)
@@ -254,12 +250,9 @@ func TestPersistUpdatedStateSkipsDisplayVersionWhenConfigSkipped(t *testing.T) {
 	tmp := t.TempDir()
 	state := &config.LocalState{Side: "server", ConfigVersion: "cfg-old", Mods: map[string]config.InstalledMod{}}
 	m := &manifest.DailyManifest{LastUpdated: "2026-07-28T13:58:48.371055+00:00"}
-	db := &assets.AssetsDB{LatestDaily: 648}
 	result := &UpdateResult{ConfigSkipped: true}
-	rollback := func(err error) error { return err }
 
-	err := persistUpdatedState(context.Background(), state, nil, m, manifest.ModeDaily,
-		Options{InstanceDir: tmp}, db, nil, nil, rollback,
+	err := persistUpdatedState(tmp, state, m, manifest.ModeDaily,
 		"cfg-new", "2.9.x (Daily 648) - 2026-07-28", result)
 	if err != nil {
 		t.Fatalf("persistUpdatedState: %v", err)

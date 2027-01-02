@@ -83,25 +83,15 @@ func scanInstalledMods(modsDir string, filenameIdx map[string][]assets.FilenameM
 	return mods, nil
 }
 
-// disabledSuffix is appended to mod filenames by Prism/MultiMC to disable a mod
-// without deleting it (e.g. "SomeMod-1.2.3.jar.disabled").
-const disabledSuffix = ".disabled"
-
 // jarLookupName returns the assets-DB lookup key for an on-disk mod file. It
 // accepts plain `.jar` files and `.jar.disabled` files, returning the
 // underlying `.jar` name. The second return is false for any other file.
 func jarLookupName(filename string) (string, bool) {
-	name := strings.TrimSuffix(filename, disabledSuffix)
+	name := strings.TrimSuffix(filename, config.DisabledSuffix)
 	if filepath.Ext(name) != ".jar" {
 		return "", false
 	}
 	return name, true
-}
-
-// isDisabledFilename reports whether an on-disk mod filename carries the
-// disabled suffix.
-func isDisabledFilename(filename string) bool {
-	return strings.HasSuffix(filename, ".jar"+disabledSuffix)
 }
 
 // pickBestMatch selects the best filename match when there are multiple candidates.
@@ -134,7 +124,7 @@ func buildVersionPattern(filename, version string) (*regexp.Regexp, bool) {
 	escapedVer := regexp.QuoteMeta(version)
 	patStr := strings.Replace(escaped, escapedVer, `.*`, 1)
 	// Allow an optional trailing `.disabled` so manually disabled jars match too.
-	return regexp.MustCompile(`(?i)^` + patStr + `(?:` + regexp.QuoteMeta(disabledSuffix) + `)?$`), true
+	return regexp.MustCompile(`(?i)^` + patStr + `(?:` + regexp.QuoteMeta(config.DisabledSuffix) + `)?$`), true
 }
 
 // versionPatternsForFilename builds version-wildcard patterns for both the raw

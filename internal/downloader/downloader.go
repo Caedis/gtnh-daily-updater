@@ -46,10 +46,6 @@ type Download struct {
 	ExpectedHash string
 	// HashAlgo selects the algorithm: "sha256", "sha1", "sha512". Empty disables.
 	HashAlgo string
-	// Disabled writes the on-disk file with a `.disabled` suffix (Prism/MultiMC
-	// disabled-mod convention). The cache entry still uses the clean filename so
-	// it stays shareable with enabled installs.
-	Disabled bool
 
 	// progress is set by Run on its own copy; fallback copies share it.
 	progress *fileProgress
@@ -189,11 +185,7 @@ func downloadFileWithRetryURL(ctx context.Context, dl Download, destDir, githubT
 func downloadFile(ctx context.Context, dl Download, destDir, githubToken, cacheDir string) error {
 	safeFilename := fileutil.SanitizeFilename(dl.Filename)
 	safeModName := fileutil.SanitizeFilename(dl.ModName)
-	destName := safeFilename
-	if dl.Disabled {
-		destName += ".disabled"
-	}
-	destPath := filepath.Join(destDir, destName)
+	destPath := filepath.Join(destDir, safeFilename)
 	logging.Debugf("Verbose: download start mod=%s filename=%s url=%s\n", dl.ModName, dl.Filename, dl.URL)
 
 	// Check cache first

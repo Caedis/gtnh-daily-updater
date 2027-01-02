@@ -2,11 +2,9 @@ package updater
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -14,10 +12,8 @@ import (
 	"github.com/caedis/gtnh-daily-updater/internal/config"
 	"github.com/caedis/gtnh-daily-updater/internal/diff"
 	"github.com/caedis/gtnh-daily-updater/internal/downloader"
-	"github.com/caedis/gtnh-daily-updater/internal/fileutil"
 	"github.com/caedis/gtnh-daily-updater/internal/gitconfigs"
 	"github.com/caedis/gtnh-daily-updater/internal/logging"
-	"github.com/caedis/gtnh-daily-updater/internal/lwjgl3ify"
 	"github.com/caedis/gtnh-daily-updater/internal/manifest"
 	"github.com/caedis/gtnh-daily-updater/internal/paths"
 	"github.com/caedis/gtnh-daily-updater/internal/versionstamp"
@@ -185,47 +181,12 @@ func refreshTrackedMods(state *config.LocalState, db *assets.AssetsDB, m *manife
 
 	// Detect stale jars: manifest mods still unresolved that have a renamed or
 	// custom-version jar on disk. Pattern-match their expected filename against
-	// unclaimed disk jars so removeOutdatedJars can delete them later.
+	// unclaimed disk jars so they can be replaced later.
 	maps.Copy(scannedMods, detectStaleJars(allManifestMods, scannedMods, diskFiles, db))
 
 	state.Mods = scannedMods
 	logging.Debugf("Verbose: scanned installed mods=%d\n", len(scannedMods))
 	return nil
-}
-
-// reconcileSanitizedFilenames renames on-disk jars whose recorded on-disk name
-// no longer matches the current sanitization of their canonical (RawFilename)
-// name, updating the in-memory entry to the new name. Stale entries (Version
-// == "") are skipped — they are placeholders slated for removal/replacement,
-// not for renaming. Renames that would clobber an existing file are skipped.
-func reconcileSanitizedFilenames(mods map[string]config.InstalledMod, modsDir string) {
-	for name, installed := range mods {
-		if installed.RawFilename == "" || installed.Filename == "" || installed.Version == "" {
-			continue
-		}
-		want := fileutil.SanitizeFilename(installed.RawFilename)
-		if isDisabledFilename(installed.Filename) {
-			want += disabledSuffix
-		}
-		if want == installed.Filename {
-			continue
-		}
-		oldPath := filepath.Join(modsDir, installed.Filename)
-		newPath := filepath.Join(modsDir, want)
-		if _, err := os.Stat(oldPath); err != nil {
-			continue // nothing on disk to rename
-		}
-		if _, err := os.Stat(newPath); err == nil {
-			continue // destination exists; don't clobber
-		}
-		if err := os.Rename(oldPath, newPath); err != nil {
-			logging.Debugf("Verbose: filename reconcile failed mod=%s %s->%s: %v\n", name, installed.Filename, want, err)
-			continue
-		}
-		logging.Debugf("Verbose: reconciled filename mod=%s %s->%s\n", name, installed.Filename, want)
-		installed.Filename = want
-		mods[name] = installed
-	}
 }
 
 func resolveConfiguredExtras(ctx context.Context, state *config.LocalState, db *assets.AssetsDB, opts Options) (map[string]diff.ResolvedExtraMod, map[string]resolvedExtra, error) {
@@ -258,31 +219,21 @@ func resolveConfiguredExtras(ctx context.Context, state *config.LocalState, db *
 	return resolvedExtras, extraDownloads, nil
 }
 
-func selectDownloadChanges(changes []diff.ModChange) []diff.ModChange {
-	var needsDownload []diff.ModChange
-	for _, c := range changes {
-		if c.Type == diff.Added || c.Type == diff.Updated {
-			needsDownload = append(needsDownload, c)
-		}
-	}
-	return needsDownload
-}
-
-func resolveDownloadsForChanges(ctx context.Context, needsDownload []diff.ModChange, db *assets.AssetsDB, opts Options, extraDownloads, latestDownloads map[string]resolvedExtra, installedMods map[string]config.InstalledMod) ([]downloader.Download, error) {
-	var downloads []downloader.Download
+// resolveDownloadsForChanges returns the download of each added or updated mod by name.
+func resolveDownloadsForChanges(ctx context.Context, changes []diff.ModChange, db *assets.AssetsDB, opts Options, extraDownloads, latestDownloads map[string]resolvedExtra) (map[string]downloader.Download, error) {
+	downloads := make(map[string]downloader.Download)
 	var unresolved []string
 
-	for _, c := range needsDownload {
+	for _, c := range changes {
+		if c.Type != diff.Added && c.Type != diff.Updated {
+			continue
+		}
 		dl, ok := resolveModDownload(ctx, db, c.Name, c.NewVersion, opts.GithubToken, extraDownloads, latestDownloads)
 		if !ok {
 			unresolved = append(unresolved, c.Name)
 			continue
 		}
-		// Preserve a manually disabled mod's `.disabled` suffix across updates.
-		if isDisabledFilename(installedMods[c.Name].Filename) {
-			dl.Disabled = true
-		}
-		downloads = append(downloads, dl)
+		downloads[c.Name] = dl
 		logging.Debugf(
 			"Verbose: resolved download mod=%s version=%s filename=%s url=%s github-api=%t\n",
 			c.Name,
@@ -297,36 +248,6 @@ func resolveDownloadsForChanges(ctx context.Context, needsDownload []diff.ModCha
 	}
 
 	return downloads, nil
-}
-
-func ensureModsDir(modsDir string, rollback func(error) error) error {
-	if err := os.MkdirAll(modsDir, 0o755); err != nil {
-		return rollback(fmt.Errorf("creating mods directory: %w", err))
-	}
-	return nil
-}
-
-func removeOutdatedJars(changes []diff.ModChange, installedMods map[string]config.InstalledMod, modsDir string, rollback func(error) error) error {
-	for _, c := range changes {
-		switch c.Type {
-		case diff.Removed:
-			if installed, ok := installedMods[c.Name]; ok && installed.Filename != "" {
-				jarPath := filepath.Join(modsDir, installed.Filename)
-				if err := os.Remove(jarPath); err != nil && !os.IsNotExist(err) {
-					return rollback(fmt.Errorf("removing %s: %w", installed.Filename, err))
-				}
-				logging.Infof("  - Removed %s %s\n", c.Name, c.OldVersion)
-			}
-		case diff.Updated:
-			if installed, ok := installedMods[c.Name]; ok && installed.Filename != "" {
-				jarPath := filepath.Join(modsDir, installed.Filename)
-				if err := os.Remove(jarPath); err != nil && !os.IsNotExist(err) {
-					return rollback(fmt.Errorf("removing %s: %w", installed.Filename, err))
-				}
-			}
-		}
-	}
-	return nil
 }
 
 func resolveCacheDirectory(opts Options) string {
@@ -349,64 +270,7 @@ func resolveCacheDirectory(opts Options) string {
 	return cacheDir
 }
 
-func downloadMods(ctx context.Context, downloads []downloader.Download, needsDownload []diff.ModChange, modsDir string, opts Options, cacheDir string, rollback func(error) error) error {
-	if len(downloads) == 0 {
-		return nil
-	}
-
-	for _, c := range needsDownload {
-		switch c.Type {
-		case diff.Added:
-			logging.Infof("  + Adding %s %s\n", c.Name, c.NewVersion)
-		case diff.Updated:
-			logging.Infof("  ~ Updating %s %s → %s\n", c.Name, c.OldVersion, c.NewVersion)
-		}
-	}
-
-	logging.Infof("Downloading %d mods...\n", len(downloads))
-	results := downloader.Run(ctx, downloads, modsDir, opts.Concurrency, opts.GithubToken, cacheDir, newProgressPrinter())
-
-	var failed []string
-	var hashFailed []string
-	for _, r := range results {
-		if r.Err != nil {
-			failed = append(failed, fmt.Sprintf("%s: %v", r.Download.Filename, r.Err))
-			if errors.Is(r.Err, downloader.ErrHashMismatch) {
-				hashFailed = append(hashFailed, r.Download.Filename)
-			}
-		}
-	}
-	logging.Infof("  [%d/%d] mods downloaded\n", len(results)-len(failed), len(results))
-	if len(hashFailed) > 0 {
-		return rollback(fmt.Errorf("hash validation failed after 3 retries for: %s (all download errors: %s)", strings.Join(hashFailed, ", "), strings.Join(failed, "; ")))
-	}
-	if len(failed) > 0 {
-		return rollback(fmt.Errorf("download failures: %s", strings.Join(failed, "; ")))
-	}
-
-	return nil
-}
-
-func updateLwjgl3ifyIfNeeded(ctx context.Context, changes []diff.ModChange, side string, opts Options, rollback func(error) error) error {
-	for _, c := range changes {
-		if (c.Type == diff.Added || c.Type == diff.Updated) && lwjgl3ify.NeedsUpdate(c.Name) {
-			logging.Infof("Updating lwjgl3ify launcher library to %s...\n", c.NewVersion)
-			var err error
-			if side == "client" {
-				err = lwjgl3ify.UpdateClient(ctx, opts.InstanceDir, c.NewVersion, opts.GithubToken)
-			} else {
-				err = lwjgl3ify.UpdateServer(ctx, opts.InstanceDir, c.NewVersion, opts.GithubToken)
-			}
-			if err != nil {
-				return rollback(fmt.Errorf("updating lwjgl3ify launcher library: %w", err))
-			}
-			break
-		}
-	}
-	return nil
-}
-
-func snapshotAndUpdateConfigsIfNeeded(ctx context.Context, state *config.LocalState, gameDir string, result *UpdateResult, rollback func(error) error, configVersion string) error {
+func snapshotAndUpdateConfigsIfNeeded(ctx context.Context, state *config.LocalState, gameDir string, result *UpdateResult, configVersion string) error {
 	if !gitconfigs.IsGitAvailable() {
 		logging.Infof("  Warning: git not found — skipping config snapshot/update.\n")
 		return nil
@@ -422,7 +286,7 @@ func snapshotAndUpdateConfigsIfNeeded(ctx context.Context, state *config.LocalSt
 
 	logging.Infoln("Saving local config changes...")
 	if err := gitconfigs.Snapshot(ctx, gameDir, state.Side, state.ConfigVersion); err != nil {
-		return rollback(fmt.Errorf("snapshotting configs: %w", err))
+		return fmt.Errorf("snapshotting configs: %w", err)
 	}
 
 	// Only apply pack update if config version changed
@@ -434,42 +298,15 @@ func snapshotAndUpdateConfigsIfNeeded(ctx context.Context, state *config.LocalSt
 	// state.ConfigVersion is still the previously applied version here (it is
 	// advanced to configVersion later, in persistUpdatedState).
 	if err := gitconfigs.ApplyUpdate(ctx, gameDir, state.Side, state.ConfigVersion, configVersion); err != nil {
-		return rollback(fmt.Errorf("applying config update: %w", err))
+		return fmt.Errorf("applying config update: %w", err)
 	}
 	result.ConfigUpdated = true
 	return nil
 }
 
-func persistUpdatedState(ctx context.Context, state *config.LocalState, changes []diff.ModChange, m *manifest.DailyManifest, mode string, opts Options, db *assets.AssetsDB, extraDownloads, latestDownloads map[string]resolvedExtra, rollback func(error) error, configVersion, displayVersion string, result *UpdateResult) error {
-	for _, c := range changes {
-		switch c.Type {
-		case diff.Added, diff.Updated:
-			// Capture disabled state before the entry is overwritten below.
-			wasDisabled := isDisabledFilename(state.Mods[c.Name].Filename)
-			filename := ""
-			rawFilename := ""
-			if dl, ok := resolveModDownload(ctx, db, c.Name, c.NewVersion, opts.GithubToken, extraDownloads, latestDownloads); ok {
-				// Record both names: RawFilename is the canonical assets-DB name,
-				// Filename is the sanitized form actually written to disk by the
-				// downloader. They must agree or the next scan re-downloads.
-				rawFilename = dl.Filename
-				filename = fileutil.SanitizeFilename(dl.Filename)
-				if wasDisabled {
-					filename += disabledSuffix
-				}
-			}
-			state.Mods[c.Name] = config.InstalledMod{
-				Version:     c.NewVersion,
-				Filename:    filename,
-				RawFilename: rawFilename,
-				Side:        c.Side,
-			}
-		case diff.Removed:
-			delete(state.Mods, c.Name)
-		}
-	}
-	logging.Debugf("Verbose: updated in-memory state mods=%d\n", len(state.Mods))
-
+// persistUpdatedState records the build the instance is now on. The installed
+// mods are saved earlier, as soon as they are applied.
+func persistUpdatedState(instanceDir string, state *config.LocalState, m *manifest.DailyManifest, mode, configVersion, displayVersion string, result *UpdateResult) error {
 	if !result.ConfigSkipped {
 		state.ConfigVersion = configVersion
 		state.DisplayVersion = displayVersion
@@ -477,8 +314,8 @@ func persistUpdatedState(ctx context.Context, state *config.LocalState, changes 
 	state.ManifestDate = m.LastUpdated
 	state.Mode = mode
 
-	if err := state.Save(opts.InstanceDir); err != nil {
-		return rollback(fmt.Errorf("saving state: %w", err))
+	if err := state.Save(instanceDir); err != nil {
+		return fmt.Errorf("saving state: %w", err)
 	}
 	logging.Debugf("Verbose: saved state with mode=%s manifest-date=%s config=%s display=%s\n", state.Mode, state.ManifestDate, state.ConfigVersion, state.DisplayVersion)
 

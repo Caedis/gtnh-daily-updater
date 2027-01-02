@@ -2,86 +2,82 @@ package lwjgl3ify
 
 import (
 	"archive/zip"
-	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/caedis/gtnh-daily-updater/internal/downloader"
 )
 
-// multimcZipURL returns the download URL for the lwjgl3ify MultiMC zip.
-func multimcZipURL(version string) string {
-	return fmt.Sprintf(
-		"https://github.com/GTNewHorizons/lwjgl3ify/releases/download/%s/lwjgl3ify-%s-multimc.zip",
-		version, version,
-	)
-}
+const (
+	releaseURL    = "https://github.com/GTNewHorizons/lwjgl3ify/releases/download"
+	patchesPrefix = "lwjgl3ify-"
+	patchesSuffix = "-forgePatches.jar"
+)
 
-// forgePatchesJarURL returns the direct download URL for the forgePatches jar.
-func forgePatchesJarURL(version string) string {
-	return fmt.Sprintf(
-		"https://github.com/GTNewHorizons/lwjgl3ify/releases/download/%s/lwjgl3ify-%s-forgePatches.jar",
-		version, version,
-	)
-}
-
-// NeedsUpdate returns true if this mod name is lwjgl3ify.
-func NeedsUpdate(name string) bool {
+// IsMod reports whether name is the lwjgl3ify mod.
+func IsMod(name string) bool {
 	return strings.EqualFold(name, "lwjgl3ify")
 }
 
-// UpdateClient downloads the lwjgl3ify MultiMC zip and applies it to a client instance.
+// LibraryDownload returns the launcher library download for side: a MultiMC zip
+// on clients, the forgePatches jar on servers.
+func LibraryDownload(side, version string) downloader.Download {
+	name := patchesPrefix + version + patchesSuffix
+	if strings.EqualFold(side, "client") {
+		name = patchesPrefix + version + "-multimc.zip"
+	}
+	return downloader.Download{
+		URL:      releaseURL + "/" + version + "/" + name,
+		Filename: name,
+		// Cached apart from the mod jars, which have their own eviction limit.
+		ModName: "lwjgl3ify-launcher",
+	}
+}
+
+// ServerLibraryPath is where servers keep the forgePatches jar.
+func ServerLibraryPath(instanceDir string) string {
+	return filepath.Join(instanceDir, "lwjgl3ify-forgePatches.jar")
+}
+
+// LibraryExists reports whether a launcher library of any version is installed.
+func LibraryExists(instanceDir, side string) bool {
+	if !strings.EqualFold(side, "client") {
+		_, err := os.Stat(ServerLibraryPath(instanceDir))
+		return err == nil
+	}
+	entries, _ := os.ReadDir(filepath.Join(instanceDir, "libraries"))
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return !e.IsDir() && isForgePatches(e.Name())
+	})
+}
+
+func isForgePatches(name string) bool {
+	return strings.HasPrefix(name, patchesPrefix) && strings.HasSuffix(name, patchesSuffix)
+}
+
+// InstallClientLibrary applies a downloaded MultiMC zip to a client instance.
 // This replaces:
 //   - libraries/lwjgl3ify-*-forgePatches.jar
 //   - patches/*.json
 //   - mmc-pack.json
-//
-// The regular mod jar in mods/ is handled separately by the normal mod update flow.
-func UpdateClient(ctx context.Context, instanceDir, newVersion, githubToken string) error {
-	url := multimcZipURL(newVersion)
-
-	tmpDir, err := os.MkdirTemp("", "gtnh-lwjgl3ify-*")
+func InstallClientLibrary(zipPath, instanceDir string) error {
+	// A zip that does not open must not cost the installed library.
+	r, err := zip.OpenReader(zipPath)
 	if err != nil {
-		return fmt.Errorf("creating temp dir: %w", err)
+		return fmt.Errorf("opening lwjgl3ify multimc zip: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	r.Close()
 
-	zipPath := filepath.Join(tmpDir, fmt.Sprintf("lwjgl3ify-%s-multimc.zip", newVersion))
-	if err := downloader.DownloadToFile(ctx, url, zipPath, githubToken, false); err != nil {
-		return fmt.Errorf("downloading lwjgl3ify multimc zip: %w", err)
-	}
-
-	// Remove old forgePatches jar from libraries/
-	librariesDir := filepath.Join(instanceDir, "libraries")
-	if err := removeOldForgePatches(librariesDir); err != nil {
+	if err := removeOldForgePatches(filepath.Join(instanceDir, "libraries")); err != nil {
 		return fmt.Errorf("removing old forgePatches: %w", err)
 	}
-
-	// Extract the zip into the instance directory
 	if err := extractMultimcZip(zipPath, instanceDir); err != nil {
 		return fmt.Errorf("extracting lwjgl3ify multimc zip: %w", err)
 	}
-
-	return nil
-}
-
-// UpdateServer downloads the forgePatches jar and places it at the server root.
-// On servers, the forgePatches jar lives at the instance root (not in libraries/).
-func UpdateServer(ctx context.Context, instanceDir, newVersion, githubToken string) error {
-	// Remove old forgePatches jar from server root (fixed name on servers)
-	oldPath := filepath.Join(instanceDir, "lwjgl3ify-forgePatches.jar")
-	os.Remove(oldPath) // ignore error if it doesn't exist
-
-	url := forgePatchesJarURL(newVersion)
-	destPath := filepath.Join(instanceDir, "lwjgl3ify-forgePatches.jar")
-
-	if err := downloader.DownloadToFile(ctx, url, destPath, githubToken, false); err != nil {
-		return fmt.Errorf("downloading lwjgl3ify forgePatches jar: %w", err)
-	}
-
 	return nil
 }
 
@@ -101,7 +97,7 @@ func removeOldForgePatches(dir string) error {
 			return filepath.SkipDir
 		}
 		name := d.Name()
-		if strings.HasPrefix(name, "lwjgl3ify-") && strings.HasSuffix(name, "-forgePatches.jar") {
+		if isForgePatches(name) {
 			if err := os.Remove(path); err != nil {
 				return fmt.Errorf("removing %s: %w", name, err)
 			}
