@@ -59,13 +59,9 @@ func refreshDefaultQuests(ctx context.Context, opts Options, gameDir string, sta
 // fetchDefaultQuests reads the packed quests out of a release ZIP.
 // It returns nil data for releases that predate them.
 func fetchDefaultQuests(ctx context.Context, version string) ([]byte, error) {
-	remote := &rangeReader{ctx: ctx, url: packReleaseURL + "/" + version + "/" + version + ".zip", blocks: map[int64][]byte{}}
-	if _, err := remote.block(0); err != nil {
-		return nil, err
-	}
-	release, err := zip.NewReader(remote, remote.size)
+	release, err := openRemoteZIP(ctx, packReleaseURL+"/"+version+"/"+version+".zip")
 	if err != nil {
-		return nil, fmt.Errorf("reading release ZIP: %w", err)
+		return nil, err
 	}
 	for _, entry := range release.File {
 		if entry.Name != gitconfigs.DefaultQuestsArchivePath {
@@ -98,6 +94,19 @@ func fetchDefaultQuests(ctx context.Context, version string) ([]byte, error) {
 }
 
 const rangeBlockSize = 1 << 20
+
+// openRemoteZIP reads a ZIP over HTTP, downloading only the needed parts.
+func openRemoteZIP(ctx context.Context, url string) (*zip.Reader, error) {
+	remote := &rangeReader{ctx: ctx, url: url, blocks: map[int64][]byte{}}
+	if _, err := remote.block(0); err != nil {
+		return nil, err
+	}
+	archive, err := zip.NewReader(remote, remote.size)
+	if err != nil {
+		return nil, fmt.Errorf("reading release ZIP: %w", err)
+	}
+	return archive, nil
+}
 
 // rangeReader reads a remote file in cached blocks, as the release ZIP is about 200 MB.
 // It is not safe for concurrent use.

@@ -17,6 +17,7 @@ Always make a full instance backup before first using this program
 - Updates mods to manifest-pinned versions (`update`)
 - Updates the active language pack on daily clients. Files included in the official translation ZIP replace local copies, including local edits.
 - Checks the release marked Latest in GTNH-Guide-Pack for client guide updates, even when the mods and configs are up to date. Keeps the installed guide if that release targets a different GTNH version. Guide downloads are cached alongside mods.
+- Optional client resource pack updates (`update-resource-packs`, or `update --resource-packs`) for packs in `resourcepacks/` that declare a [GTNHLib update source](https://github.com/GTNewHorizons/GTNHLib/blob/master/docs/resource-packs.md#tell-players-about-updates), even when the mods and configs are up to date. See [Resource Packs](#resource-packs).
 - Installs the packed default quests (`config/betterquesting/DefaultQuests.json.gz`) from the pack release matching the installed config version, replacing local edits. Only the needed parts of the release ZIP are downloaded.
 - Optional `--latest` mode to use newest non-pre releases when available (Only use if you know what you are doing). Mods stay on the source the manifest pins, e.g. the GTNH fork rather than upstream
 - Tracks config files with a local git branch; merges pack updates automatically (pack wins on conflicts)
@@ -153,6 +154,7 @@ gtnh-daily-updater update --instance-dir "/path/to/instance"
 - `init`: start tracking an existing instance
 - `update`: apply a single-instance update
 - `update-all <profile> [profile...]`: update multiple saved profiles sequentially
+- `update-resource-packs`: update only the client resource packs
 - `status`: compare local state vs latest manifest
 - `config diff [--all] [path]`: show tracked file drift, or file-level diff for one path
 - `exclude add|remove|list`: skip selected manifest mods
@@ -239,6 +241,29 @@ gtnh-daily-updater extra add journeymap \
 ```
 
 A same-name extra overrides the manifest entry — no need to `exclude` the original version first. This is the supported way to swap, for example, the manifest's `journeymap-fairplay` for the unlimited build from the same release.
+
+## Resource Packs
+
+Update only the client resource packs, leaving mods and configs alone:
+
+```bash
+gtnh-daily-updater update-resource-packs --instance-dir "/path/to/instance"
+```
+
+Or pass `--resource-packs` to `update` or `update-all` to update them along with the rest (or set `resource-packs = true` in a profile). It is off by default:
+
+```bash
+gtnh-daily-updater update --instance-dir "/path/to/instance" --resource-packs
+```
+
+Both check every ZIP in `resourcepacks/` whose `pack.mcmeta` has a `gtnh_resource_pack_updater` section, whether or not the pack is enabled in game. Other packs and unpacked folders are left alone.
+
+- The newest of the 10 latest GitHub releases that supports the instance's GTNH version is used, including pre-releases, as GTNHLib does in game
+- A pack is replaced when that release has a higher `pack_version`, or the same version and the installed copy does not list the instance's GTNH version
+- The new ZIP keeps its release filename and the old ZIP is removed, including any local edits. If the old pack is enabled in `options.txt`, the new one takes its place in the list
+- Close Minecraft first, since it can overwrite `options.txt` with the old filename
+- If a release has several ZIPs, the one whose `pack.mcmeta` description matches the installed pack is used, ignoring version numbers. If that does not leave exactly one, the pack is kept and a warning is shown
+- `--dry-run` does not check resource packs
 
 ## Profiles
 

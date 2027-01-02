@@ -18,6 +18,7 @@ var (
 	cacheDirAll       string
 	noCacheAll        bool
 	noVersionStampAll bool
+	resourcePacksAll  bool
 )
 
 var updateAllCmdName = "update-all"
@@ -112,6 +113,11 @@ var updateAllCmd = &cobra.Command{
 			} else if p.NoVersionStamp != nil {
 				opts.NoVersionStamp = *p.NoVersionStamp
 			}
+			if cmd.Flags().Changed("resource-packs") {
+				opts.ResourcePacks = resourcePacksAll
+			} else if p.ResourcePacks != nil {
+				opts.ResourcePacks = *p.ResourcePacks
+			}
 
 			// Per-profile verbose setting; CLI wins.
 			profileVerbose := verbose
@@ -169,6 +175,9 @@ var updateAllCmd = &cobra.Command{
 			if r.result.DefaultGuideError != nil {
 				logging.Infof("  %-20s  WARN   %v\n", r.name, r.result.DefaultGuideError)
 			}
+			for _, err := range r.result.ResourcePackErrors {
+				logging.Infof("  %-20s  WARN   %v\n", r.name, err)
+			}
 		}
 
 		return firstErr
@@ -182,6 +191,7 @@ func init() {
 	updateAllCmd.Flags().IntVar(&concurrencyAll, "concurrency", 6, "Number of concurrent downloads")
 	updateAllCmd.Flags().StringVar(&cacheDirAll, "cache-dir", "", "Directory for caching downloaded mods (default: OS user cache dir + /gtnh-daily-updater/mods/)")
 	updateAllCmd.Flags().BoolVar(&noCacheAll, "no-cache", false, "Disable download caching")
+	updateAllCmd.Flags().BoolVar(&resourcePacksAll, "resource-packs", false, "Also update client resource packs that declare a GTNHLib update source")
 	updateAllCmd.Flags().BoolVar(&noVersionStampAll, "no-version-stamp", false, "Do not write the pack version into config files, server.properties or instance.cfg")
 	rootCmd.AddCommand(updateAllCmd)
 }

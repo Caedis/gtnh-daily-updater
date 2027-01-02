@@ -24,6 +24,7 @@ var (
 	profCacheDir       *string
 	profNoCache        *bool
 	profNoVersionStamp *bool
+	profResourcePacks  *bool
 	profVerbose        *bool
 )
 
@@ -57,6 +58,9 @@ var profileCreateCmd = &cobra.Command{
 		}
 		if cmd.Flags().Changed("no-version-stamp") {
 			p.NoVersionStamp = profNoVersionStamp
+		}
+		if cmd.Flags().Changed("resource-packs") {
+			p.ResourcePacks = profResourcePacks
 		}
 		if cmd.Flags().Changed("verbose") {
 			p.Verbose = profVerbose
@@ -135,6 +139,7 @@ func init() {
 	profCacheDir = profileCreateCmd.Flags().String("cache-dir", "", "Cache directory for downloaded mods")
 	profNoCache = profileCreateCmd.Flags().Bool("no-cache", false, "Disable download caching")
 	profNoVersionStamp = profileCreateCmd.Flags().Bool("no-version-stamp", false, "Do not write the pack version into config files, server.properties or instance.cfg")
+	profResourcePacks = profileCreateCmd.Flags().Bool("resource-packs", false, "Also update client resource packs that declare a GTNHLib update source")
 	profVerbose = profileCreateCmd.Flags().Bool("verbose", false, "Enable verbose logging")
 
 	profileCmd.AddCommand(profileCreateCmd, profileListCmd, profileShowCmd, profileDeleteCmd)

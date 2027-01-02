@@ -73,7 +73,7 @@ func refreshDefaultGuide(ctx context.Context, opts Options, gameDir string, stat
 	}
 
 	logging.Infof("Updating DefaultGuide.zip from GTNH-Guide-Pack %s...\n", tag)
-	data, err := fetchDefaultGuide(ctx, opts, gameDir, asset, expectedHash)
+	data, err := fetchReleaseZIP(ctx, opts, gameDir, "GTNH-Guide-Pack", asset, expectedHash)
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
 	if err == nil {
 		err = os.MkdirAll(filepath.Dir(dest), 0755)
@@ -125,7 +125,7 @@ func fetchLatestGuide(ctx context.Context, token string) (*guideRelease, error) 
 	guide.tag = release.TagName
 	var metadataURL string
 	for _, asset := range release.Assets {
-		if asset.Name == "gtnh-pack-update.json" {
+		if asset.Name == packUpdateAsset {
 			metadataURL = asset.BrowserDownloadURL
 			continue
 		}
@@ -171,16 +171,16 @@ func checkGuideCompatibility(gameVersion, configVersion string) error {
 	return nil
 }
 
-// fetchDefaultGuide downloads and validates the guide ZIP, retrying and caching like mod jars.
-func fetchDefaultGuide(ctx context.Context, opts Options, gameDir string, asset github.ReleaseAsset, expectedHash string) ([]byte, error) {
-	stage, err := os.MkdirTemp(gameDir, ".guide-")
+// fetchReleaseZIP downloads and validates a release ZIP, retrying and caching like mod jars.
+func fetchReleaseZIP(ctx context.Context, opts Options, gameDir, cacheName string, asset github.ReleaseAsset, expectedHash string) ([]byte, error) {
+	stage, err := os.MkdirTemp(gameDir, ".download-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(stage)
 
 	// The hash in the name keeps a re-uploaded asset from hitting a stale cache entry.
-	dl := downloader.Download{URL: asset.BrowserDownloadURL, ModName: "GTNH-Guide-Pack", Filename: asset.Name}
+	dl := downloader.Download{URL: asset.BrowserDownloadURL, ModName: cacheName, Filename: asset.Name}
 	cacheDir := ""
 	if expectedHash != "" {
 		dl.Filename = expectedHash + "-" + asset.Name
@@ -197,20 +197,20 @@ func fetchDefaultGuide(ctx context.Context, opts Options, gameDir string, asset 
 	if err != nil {
 		return nil, err
 	}
-	const maxGuideBytes = 256 << 20
-	if info.Size() > maxGuideBytes {
-		return nil, fmt.Errorf("guide ZIP exceeds %d MiB", maxGuideBytes>>20)
+	const maxZIPBytes = 256 << 20
+	if info.Size() > maxZIPBytes {
+		return nil, fmt.Errorf("ZIP exceeds %d MiB", maxZIPBytes>>20)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("reading guide ZIP: %w", err)
+		return nil, fmt.Errorf("reading ZIP: %w", err)
 	}
-	guide, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return nil, fmt.Errorf("invalid guide ZIP: %w", err)
+		return nil, fmt.Errorf("invalid ZIP: %w", err)
 	}
-	if len(guide.File) == 0 {
-		return nil, fmt.Errorf("guide ZIP is empty")
+	if len(archive.File) == 0 {
+		return nil, fmt.Errorf("ZIP is empty")
 	}
 	return data, nil
 }

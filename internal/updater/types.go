@@ -29,6 +29,8 @@ type Options struct {
 	// NoVersionStamp disables writing the pack version into config files,
 	// server.properties and instance.cfg.
 	NoVersionStamp bool
+	// ResourcePacks enables updating client resource packs.
+	ResourcePacks bool
 	// Shared optionally supplies pre-fetched manifest and assets DB.
 	// When non-nil, Run skips those network fetches.
 	Shared *SharedData
@@ -52,6 +54,8 @@ type UpdateResult struct {
 	TranslationError   error
 	DefaultGuideError  error
 	DefaultQuestsError error
+	// ResourcePackErrors has one entry per resource pack that failed to update.
+	ResourcePackErrors []error
 	// StampedFiles lists pack files whose version stamp was rewritten.
 	StampedFiles []string
 	Skipped      []string

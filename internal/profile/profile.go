@@ -23,6 +23,7 @@ type Profile struct {
 	CacheDir       *string `toml:"cache-dir,omitempty"`
 	NoCache        *bool   `toml:"no-cache,omitempty"`
 	NoVersionStamp *bool   `toml:"no-version-stamp,omitempty"`
+	ResourcePacks  *bool   `toml:"resource-packs,omitempty"`
 	Verbose        *bool   `toml:"verbose,omitempty"`
 	LogFile        *string `toml:"log-file,omitempty"`
 }

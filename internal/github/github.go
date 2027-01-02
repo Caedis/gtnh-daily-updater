@@ -8,15 +8,18 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/caedis/gtnh-daily-updater/internal/semver"
 )
 
 // Release is the subset of GitHub's release API response we need.
 type Release struct {
-	TagName    string         `json:"tag_name"`
-	Prerelease bool           `json:"prerelease"`
-	Assets     []ReleaseAsset `json:"assets"`
+	TagName     string         `json:"tag_name"`
+	Prerelease  bool           `json:"prerelease"`
+	Draft       bool           `json:"draft"`
+	PublishedAt time.Time      `json:"published_at"`
+	Assets      []ReleaseAsset `json:"assets"`
 }
 
 // ReleaseAsset represents a downloadable file attached to a GitHub release.

@@ -70,6 +70,9 @@ var rootCmd = &cobra.Command{
 			if p.NoVersionStamp != nil && !cmd.Flags().Changed("no-version-stamp") {
 				noVersionStamp = *p.NoVersionStamp
 			}
+			if p.ResourcePacks != nil && !cmd.Flags().Changed("resource-packs") {
+				resourcePacks = *p.ResourcePacks
+			}
 			if p.Verbose != nil && !cmd.Flags().Changed("verbose") {
 				verbose = *p.Verbose
 			}
@@ -100,11 +103,11 @@ var rootCmd = &cobra.Command{
 }
 
 // maybeCheckForUpdate runs the startup self-update check. It is intentionally
-// best-effort and silent on failure. Only run on init, install, update, and update-all.
+// best-effort and silent on failure. Only run on init, install and the update commands.
 func maybeCheckForUpdate(cmd *cobra.Command) {
 	selfupdate.CleanupOldExe()
 
-	if cmd != nil && cmd.Name() != initCmdName && cmd.Name() != installCmdName && cmd.Name() != updateCmdName && cmd.Name() != updateAllCmdName {
+	if cmd != nil && cmd.Name() != initCmdName && cmd.Name() != installCmdName && cmd.Name() != updateCmdName && cmd.Name() != updateAllCmdName && cmd.Name() != updateResourcePacksCmdName {
 		return
 	}
 
