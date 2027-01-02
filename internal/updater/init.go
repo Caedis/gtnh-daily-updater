@@ -19,9 +19,31 @@ import (
 // Init initializes tracking for an existing GTNH installation.
 // It scans the mods/ directory and matches jar filenames against the assets DB
 // to determine what's actually installed, rather than assuming the latest manifest.
-func Init(ctx context.Context, instanceDir, side, configVersion, mode string) error {
+// An empty configVersion is detected from the instance.
+func Init(ctx context.Context, instanceDir, side, configVersion, mode, githubToken string) error {
+	return initInstance(ctx, instanceDir, side, configVersion, mode, githubToken, true)
+}
+
+func initInstance(ctx context.Context, instanceDir, side, configVersion, mode, githubToken string, backup bool) error {
 	if side != "client" && side != "server" {
 		return fmt.Errorf("side must be 'client' or 'server'")
+	}
+	// Resolve game directory (mods/ and config/ location)
+	gameDir := config.GameDir(instanceDir)
+
+	// Load existing state to preserve exclude/extra settings if re-initializing
+	existingState, _ := config.Load(instanceDir)
+
+	if configVersion == "" {
+		detected, detectedMode, err := detectConfigVersion(ctx, gameDir, existingState, githubToken)
+		if err != nil {
+			return fmt.Errorf("could not detect the config version, pass it with --config: %w", err)
+		}
+		configVersion = detected
+		if mode == "" {
+			mode = detectedMode
+		}
+		logging.Infof("Detected config version: %s\n", configVersion)
 	}
 	resolvedMode, err := resolveInitMode(configVersion, mode)
 	if err != nil {
@@ -36,12 +58,11 @@ func Init(ctx context.Context, instanceDir, side, configVersion, mode string) er
 	}
 	logging.Debugf("Verbose: assets DB loaded mods=%d config-versions=%d\n", len(db.Mods), len(db.Config.Versions))
 
-	// Resolve game directory (mods/ and config/ location)
-	gameDir := config.GameDir(instanceDir)
-
-	logging.Infoln("Backing up mods directory...")
-	if err := backupModsDir(gameDir, instanceDir); err != nil {
-		return fmt.Errorf("backing up mods: %w", err)
+	if backup {
+		logging.Infoln("Backing up mods directory...")
+		if err := backupModsDir(gameDir, instanceDir); err != nil {
+			return fmt.Errorf("backing up mods: %w", err)
+		}
 	}
 
 	// Build reverse index: filename -> mod matches
@@ -60,9 +81,6 @@ func Init(ctx context.Context, instanceDir, side, configVersion, mode string) er
 		return err
 	}
 	allManifestMods := m.Mods
-
-	// Load existing state to preserve exclude/extra settings if re-initializing
-	existingState, _ := config.Load(instanceDir)
 
 	// Build exclude set to skip excluded mods during init
 	excludeSet := make(map[string]bool)
@@ -124,7 +142,7 @@ func Init(ctx context.Context, instanceDir, side, configVersion, mode string) er
 		logging.Infoln("  Warning: git not found — skipping config tracking. Install git to enable this feature.")
 	} else {
 		logging.Infoln("Initializing config git repo...")
-		if err := gitconfigs.Init(ctx, instanceDir, gameDir, side, configVersion); err != nil {
+		if err := gitconfigs.Init(ctx, instanceDir, gameDir, side, configVersion, backup); err != nil {
 			return fmt.Errorf("initializing config repo: %w", err)
 		}
 	}

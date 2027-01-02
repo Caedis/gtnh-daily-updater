@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/caedis/gtnh-daily-updater/internal/fileutil"
@@ -68,6 +69,10 @@ func Apply(instanceDir, gameDir string, v DisplayVersion) ([]string, error) {
 	return stamped, errors.Join(errs...)
 }
 
+// packVersionPattern matches the version after the prefix, like "2.9.0" or
+// "2.9.x (Daily 648) - 2026-07-28".
+var packVersionPattern = regexp.MustCompile(`^\d+\.\S+(?: \((?:Daily|Experimental) \d+\+?\)(?: - \S+)?)?$`)
+
 // prefixGuard accepts a value only while it still looks like the one the pack
 // ships, so custom MOTDs and instance names survive an update.
 func prefixGuard(prefix string) func(string) bool {
@@ -75,8 +80,17 @@ func prefixGuard(prefix string) func(string) bool {
 		// The server saves server.properties through java.util.Properties,
 		// which escapes ':' as '\:'.
 		current = strings.ReplaceAll(current, `\:`, ":")
-		return current == prefix || strings.HasPrefix(current, prefix+" ")
+		version, versioned := strings.CutPrefix(current, prefix+" ")
+		return current == prefix || versioned && packVersionPattern.MatchString(strings.TrimSpace(version))
 	}
+}
+
+// SetInstanceName sets the name Prism/MultiMC shows for a freshly unpacked instance.
+func SetInstanceName(instanceDir, name string) error {
+	// The launchers unescape backslashes and treat a bare # as a comment.
+	escaped := strings.NewReplacer(`\`, `\\`, `#`, `\#`).Replace(name)
+	_, err := stampKey(filepath.Join(instanceDir, instanceCfg), nameKey, escaped, true, nil)
+	return err
 }
 
 func stampMainMenu(path string, v DisplayVersion) (bool, error) {

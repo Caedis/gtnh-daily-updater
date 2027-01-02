@@ -1,6 +1,6 @@
 # gtnh-daily-updater
 
-CLI tool for keeping an existing GregTech: New Horizons instance up to date with GTNH daily or experimental manifests.
+CLI tool for installing GregTech: New Horizons daily builds and keeping instances up to date with GTNH daily or experimental manifests.
 
 It tracks installed mods, downloads changes, and applies config updates using git to merge pack changes while preserving user edits.
 
@@ -12,7 +12,8 @@ Always make a full instance backup before first using this program
 
 ## Features
 
-- Initializes tracking from an existing instance (`init`)
+- Installs the latest or a chosen daily build into a new instance (`install`)
+- Initializes tracking from an existing instance, detecting which build it is on (`init`)
 - Updates mods to manifest-pinned versions (`update`)
 - Updates the active language pack on daily clients. Files included in the official translation ZIP replace local copies, including local edits.
 - Checks the release marked Latest in GTNH-Guide-Pack for client guide updates, even when the mods and configs are up to date. Keeps the installed guide if that release targets a different GTNH version. Guide downloads are cached alongside mods.
@@ -30,7 +31,7 @@ Always make a full instance backup before first using this program
 ## Requirements
 
 - Go 1.25+ (for building/running from source)
-- Existing GTNH instance directory
+- Existing GTNH instance directory, or an empty one for `install`
 - Network access to GTNH manifests (`raw.githubusercontent.com`), the DreamAssemblerXXL mod catalog (`codeload.github.com`), and mod download sources
 - Git (for config updates, skipped if missing)
 - Optional `GITHUB_TOKEN` for private GitHub downloads or higher API limits
@@ -80,9 +81,31 @@ go build -o gtnh-daily-updater.exe .
 
 ## Quick Start
 
+### New instance
+
+Download the latest build from [GTNH-Daily-Builds](https://github.com/GTNewHorizons/GTNH-Daily-Builds/releases) and start tracking it:
+
+```bash
+gtnh-daily-updater install --instance-dir "/path/to/new-instance" --side client
+```
+
+The directory must be empty or not exist yet. For Prism/MultiMC, use a new folder inside the launcher's `instances` folder.  
+Use `--side server` for servers, and `--java8` for the Java 8 build instead of the Java 17+ one. `--java8` also excludes `lwjgl3ify`, which Java 8 builds do not include.  
+Use `--daily 933` to install a specific build by its run number, as long as its release still exists.  
+Use `--name "My GTNH"` to set the name shown in Prism/MultiMC (client only). Updates keep a custom name; without it, the name follows the pack version.  
+Only daily builds can be installed this way. No `init` is needed afterwards, continue with step 2 below.
+
+### Existing instance
+
 1. Initialize state for an existing instance:
 
-Note: **You MUST pass the current config version your instance has. It will not work correctly otherwise.**  
+The installed build is read from the version the pack stamps into its config files, and its config version is looked up from that build's manifest.
+Pass `--config` to set the config version yourself, which is needed when:
+
+- the version files are missing, customized, or disagree with each other
+- the instance was updated with `--latest` and has no state file
+
+Note: **A `--config` that does not match the instance will not work correctly.**  
 Config versions can be found at https://github.com/GTNewHorizons/GT-New-Horizons-Modpack/releases.
 For Daily and Experimental builds, the config version is found in the `gtnh-XXXXXX-manifest.json` build artifact and will likely be `2.X.0-nightly-<daily build date>`.
 
@@ -92,19 +115,17 @@ For servers, the instance-dir is the root of the server folder, the one that con
 ```bash
 gtnh-daily-updater init \
   --instance-dir "/path/to/instance" \
-  --side client \
-  --config 2.9.0-nightly-2026-02-10
+  --side client
 ```
 
 Use `--side server` for servers.
 
-For experimental packs:
+To set the version yourself (add `--mode experimental` for experimental packs):
 
 ```bash
 gtnh-daily-updater init \
   --instance-dir "/path/to/instance" \
   --side client \
-  --mode experimental \
   --config 2.9.0-nightly-2026-02-10
 ```
 
@@ -128,6 +149,8 @@ gtnh-daily-updater update --instance-dir "/path/to/instance"
 
 ## Common Commands
 
+- `install`: download a daily build into an empty directory and track it
+- `init`: start tracking an existing instance
 - `update`: apply a single-instance update
 - `update-all <profile> [profile...]`: update multiple saved profiles sequentially
 - `status`: compare local state vs latest manifest
@@ -268,8 +291,8 @@ name all match what you have installed:
 - `config/txloader/load/mainmenu/version.txt`
 - `config/GTNewHorizons/dreamcraft.cfg` (`S:ModPackVersion`)
 - `config/DreamCoreMod.properties` (`displayedModpackVersion`)
-- `server.properties` (`motd`) — only when the MOTD still starts with `GT:New Horizons`
-- `instance.cfg` (`name`) — only when the name still starts with `GTNH`
+- `server.properties` (`motd`) — only when the MOTD is still `GT:New Horizons`, alone or followed by a version
+- `instance.cfg` (`name`) — only when the name is still `GTNH`, alone or followed by a version
 
 The stamped string matches DreamAssemblerXXL's, e.g. `2.9.x (Daily 648) - 2026-07-28`.
 Under `--latest` the mods are newer than the counted build, so the count is marked:
