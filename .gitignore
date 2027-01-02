@@ -10,3 +10,6 @@ gtnh-daily-updater
 
 .env
 .envrc
+
+# Override global ignores
+!/docs
